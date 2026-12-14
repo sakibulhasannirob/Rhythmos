@@ -13,8 +13,8 @@ android {
         applicationId = "com.taikoris.rhythmos"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
-        versionName = "2.4.0"
+        versionCode = 17
+        versionName = "2.4.1"
     }
 
     // Stable release signing: CI provides the keystore via environment
