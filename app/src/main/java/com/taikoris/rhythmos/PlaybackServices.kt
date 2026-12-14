@@ -47,6 +47,8 @@ class RhythmosApp : Application() {
     internal val catalog = MusicCatalog()
     internal val sleepTimer by lazy { PlaybackSleepTimer() }
     internal val streamingSettings by lazy { StreamingSettings(this) }
+    internal val themeSettings by lazy { ThemeSettings(this) }
+    internal val smartDownloads by lazy { SmartDownloads(this) }
     internal val savedAudio by lazy { SavedAudio(this) }
     internal val updates by lazy { AppUpdates(this) }
     internal val lyrics by lazy { LyricsRepository(this, catalog) }

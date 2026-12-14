@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -57,6 +58,24 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import coil.ImageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -80,9 +99,19 @@ internal fun LyricsSheet(track: Track, model: MusicViewModel, close: () -> Unit)
         dragHandle = null,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(.87f)) {
+        val artworkColor = rememberArtworkColor(track.artwork)
+        Box(
+            Modifier.fillMaxWidth().fillMaxHeight(.87f).background(
+                Brush.verticalGradient(
+                    listOf(artworkColor.copy(alpha = .5f), Surface.copy(alpha = .92f), Surface),
+                ),
+            ),
+        ) {
+        Column(Modifier.fillMaxSize()) {
             Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 12.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Artwork(track, Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
+                    Spacer(Modifier.width(12.dp))
                     Text("Lyrics", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
                     IconButton(onClick = close) { Icon(Icons.Outlined.Close, "Close lyrics") }
                 }
@@ -128,12 +157,12 @@ internal fun LyricsSheet(track: Track, model: MusicViewModel, close: () -> Unit)
                     overscrollEffect = null,
                 ) {
                     item { Text("Plain lyrics", color = Secondary, style = MaterialTheme.typography.labelLarge) }
-                    item { Text(lyrics.text, style = MaterialTheme.typography.bodyLarge) }
+                    item { Text(lyrics.text, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold), color = Ink.copy(alpha = .88f)) }
                 }
                 Lyrics.Instrumental -> LyricStatus("Instrumental track")
                 Lyrics.Unavailable -> LyricStatus(
                     if (captionsOnly) "No YouTube captions found for this video." else "No lyrics found for this track.",
-                )
+                ) { attempt++ }
                 null -> if (loaded == null) {
                     LyricStatus(if (captionsOnly) "Finding captions…" else "Finding lyrics…")
                 } else {
@@ -141,6 +170,7 @@ internal fun LyricsSheet(track: Track, model: MusicViewModel, close: () -> Unit)
                     LyricStatus("Couldn't load $item. Try again.") { attempt++ }
                 }
             }
+        }
         }
     }
 }
@@ -180,15 +210,18 @@ private fun TimedLyrics(lines: List<LyricLine>, trackId: String, source: String,
             }
         }
     }
+    // Manual scrolling pauses following; it resumes on its own after a few seconds.
+    LaunchedEffect(following) {
+        if (!following) {
+            delay(6_000)
+            following = true
+        }
+    }
     LaunchedEffect(cueIndex, following, isCurrent) {
         if (!following || !isCurrent || lines.isEmpty()) return@LaunchedEffect
         val target = cueIndex.coerceAtLeast(0)
-        val layout = list.layoutInfo
-        val visible = layout.visibleItemsInfo.any {
-            it.index == target && it.offset >= layout.viewportStartOffset &&
-                it.offset + it.size <= layout.viewportEndOffset
-        }
-        if (!visible) list.scrollToItem(target, -layout.viewportSize.height / 4)
+        // Keep the current line around the upper third, gliding between lines.
+        list.animateScrollToItem(target, -list.layoutInfo.viewportSize.height / 3)
     }
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -205,33 +238,59 @@ private fun TimedLyrics(lines: List<LyricLine>, trackId: String, source: String,
         }
         LazyColumn(
             state = list, modifier = Modifier.fillMaxWidth().weight(1f).nestedScroll(manualScroll),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            contentPadding = PaddingValues(top = 24.dp, bottom = 220.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
             overscrollEffect = null,
         ) {
             itemsIndexed(lines) { index, line ->
                 if (line.text.isBlank()) {
-                    Spacer(Modifier.height(16.dp))
+                    val activeBreak = isCurrent && index == activeIndex
+                    Text(
+                        "♪ ♪ ♪",
+                        Modifier.padding(horizontal = 24.dp, vertical = 10.dp)
+                            .alpha(if (activeBreak) .9f else .3f),
+                        color = if (activeBreak) Amber else Secondary,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
                 } else {
                     val active = isCurrent && index == activeIndex
-                    val shape = RoundedCornerShape(12.dp)
+                    val distance = if (activeIndex < 0) 3 else kotlin.math.abs(index - activeIndex)
+                    val targetAlpha = when {
+                        !isCurrent -> .85f
+                        active -> 1f
+                        distance == 1 -> .55f
+                        else -> .38f
+                    }
+                    val lineAlpha by animateFloatAsState(
+                        targetAlpha, tween(durationMillis = 350), label = "lyricAlpha",
+                    )
+                    val lineScale by animateFloatAsState(
+                        if (active) 1f else .97f, tween(durationMillis = 350), label = "lyricScale",
+                    )
+                    val lineColor by animateColorAsState(
+                        if (active) Ink else Secondary, tween(durationMillis = 350), label = "lyricColor",
+                    )
                     val timestamp = timeLabel(line.position)
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape)
-                            .then(if (active) Modifier.background(Raised) else Modifier)
+                    Text(
+                        line.text,
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
                             .clickable(enabled = isCurrent, onClickLabel = "Seek to $timestamp", role = Role.Button) {
                                 model.seekTo(line.position)
+                                position = line.position
                                 following = true
                             }
                             .semantics { selected = active }
-                            .padding(horizontal = 12.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(timestamp, Modifier.widthIn(min = 40.dp).padding(top = 2.dp),
-                            color = if (active) Amber else Secondary, style = MaterialTheme.typography.labelMedium)
-                        Text(line.text, Modifier.weight(1f), color = if (active) Amber else Ink,
-                            style = MaterialTheme.typography.titleMedium)
-                    }
+                            .padding(horizontal = 24.dp, vertical = 10.dp)
+                            .alpha(lineAlpha)
+                            .scale(lineScale),
+                        color = lineColor,
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontSize = if (active) 27.sp else 24.sp,
+                            lineHeight = 34.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                    )
                 }
             }
         }
@@ -246,4 +305,67 @@ private fun LyricStatus(text: String, retry: (() -> Unit)? = null) {
             if (retry != null) TextButton(onClick = retry) { Text("Retry") }
         }
     }
+}
+
+/**
+ * Dominant colour of the album artwork (sampled, saturation-weighted), used
+ * for the lyrics gradient. Falls back to the theme accent.
+ */
+@Composable
+private fun rememberArtworkColor(url: String?): Color {
+    val context = LocalContext.current
+    var sampled by remember(url) { mutableStateOf<Color?>(null) }
+    LaunchedEffect(url) {
+        if (url == null) return@LaunchedEffect
+        sampled = withContext(Dispatchers.IO) {
+            runCatching {
+                val request = ImageRequest.Builder(context).data(url)
+                    .allowHardware(false).size(96).build()
+                val result = ImageLoader(context).execute(request)
+                val bitmap = (result as? SuccessResult)?.drawable
+                    ?.let { (it as? BitmapDrawable)?.bitmap }
+                    ?: return@runCatching null
+                dominantColor(bitmap)
+            }.getOrNull()
+        }
+    }
+    val target = sampled ?: Amber
+    val animated by animateColorAsState(target, tween(durationMillis = 600), label = "artworkColor")
+    return animated
+}
+
+private fun dominantColor(bitmap: Bitmap): Color? {
+    val width = bitmap.width
+    val height = bitmap.height
+    if (width == 0 || height == 0) return null
+    var red = 0.0
+    var green = 0.0
+    var blue = 0.0
+    var weight = 0.0
+    val stepX = maxOf(1, width / 24)
+    val stepY = maxOf(1, height / 24)
+    var y = 0
+    while (y < height) {
+        var x = 0
+        while (x < width) {
+            val pixel = bitmap.getPixel(x, y)
+            val r = android.graphics.Color.red(pixel)
+            val g = android.graphics.Color.green(pixel)
+            val b = android.graphics.Color.blue(pixel)
+            val saturation = maxOf(r, g, b) - minOf(r, g, b)
+            val w = 1.0 + saturation / 32.0
+            red += r * w
+            green += g * w
+            blue += b * w
+            weight += w
+            x += stepX
+        }
+        y += stepY
+    }
+    if (weight == 0.0) return null
+    return Color(
+        (red / weight).toInt().coerceIn(0, 255),
+        (green / weight).toInt().coerceIn(0, 255),
+        (blue / weight).toInt().coerceIn(0, 255),
+    )
 }

@@ -30,6 +30,7 @@ internal data class CatalogShelf(val title: String, val items: List<CatalogItem>
 internal data class CatalogPage<T>(val items: List<T>, val next: String?)
 internal data class SearchCursor(val music: String?, val videos: String?)
 internal data class SearchPage(val items: List<CatalogItem>, val next: SearchCursor? = null)
+internal data class YouTubePlaylistPage(val title: String?, val tracks: List<Track>, val truncated: Boolean)
 
 internal val VideoId = Regex("[A-Za-z0-9_-]{11}")
 
@@ -60,6 +61,15 @@ internal fun parseCollection(response: JSONObject): CatalogPage<Track> {
     val tracks = rows.renderers("musicResponsiveListItemRenderer").mapNotNull { musicItem(it) as? Track }
         .distinctBy(Track::id).toList()
     return CatalogPage(tracks, (shelf ?: scope).continuation())
+}
+
+internal fun parsePlaylistTitle(response: JSONObject): String? {
+    val microformat = response.path("microformat", "microformatDataRenderer")
+        ?.optString("title")?.trim()?.takeIf(String::isNotEmpty)
+    if (microformat != null) return microformat
+    val header = response.data().renderers("musicResponsiveHeaderRenderer", "musicDetailHeaderRenderer")
+        .firstOrNull()
+    return header?.optJSONObject("title").text().takeIf(String::isNotEmpty)
 }
 
 internal fun parseRadio(response: JSONObject): List<Track> =
@@ -136,8 +146,41 @@ internal fun JSONObject?.text(): String {
     }.trim()
 }
 
-internal fun JSONObject?.cover(): String? = this?.optJSONArray("thumbnails").objects().lastOrNull()
+internal fun JSONObject?.cover(): String? = this?.optJSONArray("thumbnails").objects()
+    .maxByOrNull { it.optInt("width") * it.optInt("height") }
     ?.optString("url")?.takeIf { it.startsWith("https://") }
+    ?.let { hdArtworkUrl(it) }
+
+/**
+ * Upgrades a thumbnail URL to a high-resolution variant. YouTube Music often
+ * hands out tiny googleusercontent sizes (=w120-h120, =s88) that look like
+ * 144p full-screen; the same image is available much larger by rewriting the
+ * size parameters. Video thumbnails move to maxresdefault (the Artwork
+ * composable falls back to sd/hq if a video has no maxres image).
+ */
+internal fun hdArtworkUrl(url: String, size: Int = 1080): String {
+    val host = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull() ?: return url
+    return when {
+        host.endsWith("googleusercontent.com") || host.endsWith("ggpht.com") -> url
+            .replace(Regex("=w\\d+-h\\d+"), "=w$size-h$size")
+            .replace(Regex("=s\\d+(?=[-/?#]|$)"), "=s$size")
+            .replace(Regex("-w\\d+-h\\d+"), "-w$size-h$size")
+        host.endsWith("ytimg.com") -> url
+            .replace(
+                Regex("/(maxresdefault|sddefault|hqdefault|mqdefault|default)\\.(jpg|webp)"),
+                "/maxresdefault.$2",
+            )
+        else -> url
+    }
+}
+
+/** Fallback chain for a video thumbnail that may not have a maxres image. */
+internal fun artworkFallbacks(url: String): List<String> {
+    if (!url.contains("ytimg.com")) return listOf(url)
+    return listOf("maxresdefault", "sddefault", "hqdefault").map { quality ->
+        url.replace(Regex("/(maxresdefault|sddefault|hqdefault|mqdefault|default)\\.(jpg|webp)"), "/$quality.$2")
+    }.distinct()
+}
 
 internal fun JSONObject.path(vararg keys: String): JSONObject? =
     keys.fold(this as JSONObject?) { node, key -> node?.optJSONObject(key) }

@@ -32,7 +32,7 @@ internal data class Track(
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
             .setArtist(artist)
-            .setArtworkUri(artwork?.let(Uri::parse))
+            .setArtworkUri(artwork?.let { Uri.parse(hdArtworkUrl(it)) })
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
             .setExtras(Bundle().apply {
                 putString(TRACK_EXTRA, toJson().toString())
@@ -69,7 +69,7 @@ internal data class Track(
             json.getString("id"),
             json.getString("title"),
             json.getString("artist"),
-            json.optString("artwork").ifBlank { null },
+            json.optString("artwork").ifBlank { null }?.let { hdArtworkUrl(it) },
             json.optString("localUri").ifBlank { null },
             json.optBoolean("isVideo"),
             json.optString("duration").ifBlank { null },
@@ -83,8 +83,8 @@ internal data class Track(
 }
 
 private fun catalogTrack(id: String, title: String, artist: String, imageId: String? = null): Track {
-    val artwork = if (imageId == null) "https://i.ytimg.com/vi/$id/hqdefault.jpg"
-        else "https://yt3.googleusercontent.com/$imageId=w640-h640-l90-rj"
+    val artwork = if (imageId == null) "https://i.ytimg.com/vi/$id/maxresdefault.jpg"
+        else "https://yt3.googleusercontent.com/$imageId=w1080-h1080-l90-rj"
     return Track(id, title, artist, artwork)
 }
 

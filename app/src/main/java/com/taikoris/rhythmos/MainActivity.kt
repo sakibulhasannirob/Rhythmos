@@ -41,15 +41,18 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -77,6 +80,11 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         if (savedInstanceState == null) library.handleIntent(intent)
+        val systemDark = resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        (application as RhythmosApp).themeSettings.apply(systemDark)
+        (application as RhythmosApp).smartDownloads.schedule()
         setContent { RhythmosTheme { MusicApp(library) } }
     }
 
@@ -97,14 +105,16 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-internal val Background = Color(0xFF101114)
-internal val Surface = Color(0xFF191B20)
-internal val Raised = Color(0xFF252831)
-internal val Ink = Color(0xFFF5F3EF)
-internal val Secondary = Color(0xFFBEC3CE)
-internal val Amber = Color(0xFFFFC17A)
-internal val OnAmber = Color(0xFF332416)
-internal val Outline = Color(0xFF797F89)
+// App-wide colours as Compose state so Settings → Appearance can retheme
+// every screen immediately. ThemeSettings.apply() is the only writer.
+internal var Background by mutableStateOf(Color(0xFF101114))
+internal var Surface by mutableStateOf(Color(0xFF191B20))
+internal var Raised by mutableStateOf(Color(0xFF252831))
+internal var Ink by mutableStateOf(Color(0xFFF5F3EF))
+internal var Secondary by mutableStateOf(Color(0xFFBEC3CE))
+internal var Amber by mutableStateOf(Color(0xFFFFC17A))
+internal var OnAmber by mutableStateOf(Color(0xFF332416))
+internal var Outline by mutableStateOf(Color(0xFF797F89))
 
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
 private val Instrument = FontFamily(
@@ -116,7 +126,22 @@ private val Instrument = FontFamily(
 
 @Composable
 private fun RhythmosTheme(content: @Composable () -> Unit) {
-    val colors = darkColorScheme(
+    val context = LocalContext.current
+    val settings = (context.applicationContext as RhythmosApp).themeSettings
+    val systemDark = isSystemInDarkTheme()
+    val dark = settings.isDark(systemDark)
+    // Re-apply whenever the choice (or the system theme) changes.
+    SideEffect {
+        settings.apply(systemDark)
+        val activity = context as? android.app.Activity
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            activity?.window?.decorView?.windowInsetsController
+                ?.setSystemBarsAppearance(if (dark) 0 else mask, mask)
+        }
+    }
+    val colors = if (dark) darkColorScheme(
         primary = Amber, onPrimary = OnAmber,
         primaryContainer = Raised, onPrimaryContainer = Ink,
         secondary = Secondary, onSecondary = Background,
@@ -125,6 +150,15 @@ private fun RhythmosTheme(content: @Composable () -> Unit) {
         surfaceContainer = Surface, surfaceContainerHigh = Raised,
         outline = Outline, outlineVariant = Raised,
         error = Color(0xFFFFB4A8),
+    ) else lightColorScheme(
+        primary = Amber, onPrimary = OnAmber,
+        primaryContainer = Raised, onPrimaryContainer = Ink,
+        secondary = Secondary, onSecondary = Background,
+        background = Background, onBackground = Ink,
+        surface = Surface, onSurface = Ink, onSurfaceVariant = Secondary,
+        surfaceContainer = Surface, surfaceContainerHigh = Raised,
+        outline = Outline, outlineVariant = Raised,
+        error = Color(0xFFBA1A1A),
     )
     val base = Typography()
     MaterialTheme(

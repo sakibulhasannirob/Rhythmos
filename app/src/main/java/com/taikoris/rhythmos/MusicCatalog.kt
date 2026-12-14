@@ -127,6 +127,24 @@ internal class MusicCatalog {
         return tracks.values.toList()
     }
 
+    /** Reads a public YouTube / YouTube Music playlist by id, following continuations up to [cap]. */
+    suspend fun youtubePlaylist(playlistId: String, cap: Int): YouTubePlaylistPage {
+        val first = webCall(MUSIC_ORIGIN, "browse", JSONObject().put("browseId", "VL$playlistId"))
+        val title = parsePlaylistTitle(first)
+        var page = parseCollection(first)
+        val tracks = page.items.associateByTo(linkedMapOf(), Track::id)
+        val visited = mutableSetOf<String>()
+        var cursor = page.next
+        while (cursor != null && tracks.size < cap && visited.add(cursor)) {
+            currentCoroutineContext().ensureActive()
+            page = parseCollection(webCall(MUSIC_ORIGIN, "browse", continuationBody(cursor)))
+            page.items.forEach { tracks.putIfAbsent(it.id, it) }
+            cursor = page.next
+        }
+        val all = tracks.values.toList()
+        return YouTubePlaylistPage(title, all.take(cap), truncated = all.size > cap || cursor != null)
+    }
+
     fun radio(track: Track): List<Track> {
         val request = JSONObject().put("videoId", track.id).put("playlistId", "RDAMVM${track.id}")
             .put("isAudioOnly", true).put("enablePersistentPlaylistPanel", true)

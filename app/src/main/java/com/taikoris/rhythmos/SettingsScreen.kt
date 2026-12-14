@@ -3,6 +3,8 @@ package com.taikoris.rhythmos
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -20,7 +23,9 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material.icons.outlined.SystemUpdate
@@ -41,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -55,6 +61,9 @@ internal fun SettingsScreen(model: MusicViewModel, open: (SettingsPage) -> Unit,
     val updates by model.appUpdates.state.collectAsStateWithLifecycle()
     var qualityOpen by rememberSaveable { mutableStateOf(false) }
     SettingsLayout("Settings", modifier) {
+        SettingsSection("Appearance") {
+            AppearanceSettings(model)
+        }
         SettingsSection("Playback") {
             SettingsLink(Icons.Outlined.Headphones, "Audio quality", model.audioQuality.label) { qualityOpen = true }
             SettingsDivider()
@@ -68,6 +77,8 @@ internal fun SettingsScreen(model: MusicViewModel, open: (SettingsPage) -> Unit,
                 Icons.Outlined.Download, "Wi-Fi-only downloads", "Download songs on unmetered connections.",
                 model.wifiDownloads, model::updateWifiDownloads,
             )
+            SettingsDivider()
+            SmartDownloadSettings(model)
         }
         SettingsSection("Rhythmos") {
             val detail = when {
@@ -181,3 +192,135 @@ internal fun SettingsRow(
 
 @Composable
 internal fun SettingsDivider() = HorizontalDivider(Modifier.padding(start = 52.dp), color = Outline.copy(alpha = .2f))
+
+@Composable
+private fun AppearanceSettings(model: MusicViewModel) {
+    val theme = model.themeSettings
+    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Icon(Icons.Outlined.Palette, contentDescription = null, tint = Amber, modifier = Modifier.size(22.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Theme", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "${theme.mode.label} · ${theme.accent.label} accent",
+                    color = Secondary, style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (mode in ThemeMode.entries) {
+                val selected = theme.mode == mode
+                Box(
+                    Modifier.clip(CircleShape)
+                        .background(if (selected) Amber else Raised)
+                        .clickable(role = Role.RadioButton) { theme.updateMode(mode) }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        mode.label,
+                        color = if (selected) OnAmber else Ink,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+        }
+        Text("Accent colour", color = Secondary, style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            for (accent in AccentTheme.entries) {
+                val selected = theme.accent == accent
+                val swatch = if (theme.isDark(systemDark)) accent.dark else accent.light
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(
+                        Modifier.size(44.dp).clip(CircleShape).background(swatch)
+                            .clickable(role = Role.RadioButton) { theme.updateAccent(accent) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (selected) {
+                            Icon(
+                                Icons.Outlined.Check, contentDescription = "${accent.label} selected",
+                                tint = if (theme.isDark(systemDark)) accent.onAccent else Color.White,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        accent.label,
+                        color = if (selected) Ink else Secondary,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmartDownloadSettings(model: MusicViewModel) {
+    val smart = model.smartDownloads
+    val smartTracks = model.offline.filter { it.track.id in smart.smartIds }
+    val smartBytes = smartTracks.sumOf { maxOf(it.totalBytes, it.bytes) }
+    val sizeLabel = when {
+        smartBytes >= 1024L * 1024 * 1024 -> "%.1f GB".format(smartBytes / (1024.0 * 1024 * 1024))
+        smartBytes > 0 -> "%.0f MB".format(smartBytes / (1024.0 * 1024))
+        else -> "0 MB"
+    }
+    SettingsSwitch(
+        Icons.Outlined.Download, "Smart downloads",
+        "Automatically download liked and recently played songs for offline listening.",
+        smart.enabled, smart::updateEnabled,
+    )
+    if (smart.enabled) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                "${smartTracks.size} smart ${if (smartTracks.size == 1) "song" else "songs"} · " +
+                    "$sizeLabel of ${smart.cap.label}" +
+                    if (smart.paused) " · Paused" else "",
+                color = Secondary, style = MaterialTheme.typography.bodyMedium,
+            )
+            Text("Storage limit", color = Secondary, style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (cap in SmartDownloadCap.entries) {
+                    val selected = smart.cap == cap
+                    Box(
+                        Modifier.clip(CircleShape)
+                            .background(if (selected) Amber else Raised)
+                            .clickable(role = Role.RadioButton) { smart.updateCap(cap) }
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                    ) {
+                        Text(
+                            cap.label, color = if (selected) OnAmber else Ink,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { smart.updatePaused(!smart.paused) }) {
+                    Text(if (smart.paused) "Resume" else "Pause")
+                }
+                TextButton(onClick = { smart.refreshNow() }, enabled = !smart.paused) {
+                    Text("Refresh now")
+                }
+                TextButton(onClick = { model.removeSmartDownloads() }, enabled = smartTracks.isNotEmpty()) {
+                    Text("Remove smart downloads")
+                }
+            }
+        }
+        SettingsDivider()
+        SettingsSwitch(
+            Icons.Outlined.Download, "Smart downloads on Wi-Fi only",
+            "Only fetch smart downloads on unmetered connections.",
+            smart.wifiOnly, smart::updateWifiOnly,
+        )
+    }
+}

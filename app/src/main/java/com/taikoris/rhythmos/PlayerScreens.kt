@@ -277,7 +277,7 @@ private fun PlaybackArtwork(track: Track, model: MusicViewModel, modifier: Modif
     if (model.watchingVideo && track.localUri == null && model.playback.error == null) {
         VideoSurface(track, model, modifier)
     } else {
-        Artwork(track, modifier)
+        Artwork(track, modifier, hd = true)
     }
 }
 
