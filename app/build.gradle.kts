@@ -17,6 +17,25 @@ android {
         versionName = "2.4.0"
     }
 
+    // Stable release signing: CI provides the keystore via environment
+    // variables so every version is signed with the same key and updates
+    // install cleanly over previous versions.
+    val keystorePath = System.getenv("RHYTHMOS_KEYSTORE")
+    if (!keystorePath.isNullOrBlank()) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("RHYTHMOS_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("RHYTHMOS_KEY_ALIAS") ?: "rhythmos"
+                keyPassword = System.getenv("RHYTHMOS_KEYSTORE_PASSWORD")
+            }
+        }
+        buildTypes {
+            getByName("debug") { signingConfig = signingConfigs.getByName("release") }
+            getByName("release") { signingConfig = signingConfigs.getByName("release") }
+        }
+    }
+
     sourceSets.getByName("main").assets.srcDir(rootProject.file("licenses"))
     buildFeatures { compose = true }
     compileOptions {
