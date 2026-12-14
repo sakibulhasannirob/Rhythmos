@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -31,6 +32,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -197,7 +199,7 @@ internal fun NowPlaying(
             .padding(horizontal = 20.dp),
     ) {
         val watching = model.watchingVideo && track.localUri == null
-        val artworkAspect = if (watching) 16f / 9f else 1f
+        val artworkAspect = if (watching) 16f / 9f else 1.45f
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -265,9 +267,7 @@ internal fun NowPlaying(
                             .fillMaxWidth().aspectRatio(artworkAspect)
                             .clip(RoundedCornerShape(20.dp)),
                     )
-                    Spacer(Modifier.height(10.dp))
-                    SaReGaMaBars(model.playback.playing, Modifier.widthIn(max = 380.dp).fillMaxWidth())
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(14.dp))
                     PlayingControls(track, model, queue, lyrics, Modifier.widthIn(max = 460.dp).fillMaxWidth())
                 }
             }
@@ -280,7 +280,7 @@ private fun PlaybackArtwork(track: Track, model: MusicViewModel, modifier: Modif
     if (model.watchingVideo && track.localUri == null && model.playback.error == null) {
         VideoSurface(track, model, modifier)
     } else {
-        Artwork(track, modifier, hd = true)
+        CassetteArtwork(track, model.playback.playing, modifier)
     }
 }
 
@@ -796,30 +796,52 @@ internal fun SleepTimerSheet(deadline: Long, close: () -> Unit, start: (Int) -> 
 
 
 @Composable
-private fun SaReGaMaBars(playing: Boolean, modifier: Modifier = Modifier) {
-    val notes = listOf("সা", "রে", "গা", "মা", "পা", "ধা", "নি", "সা")
+private fun CassetteArtwork(track: Track, playing: Boolean, modifier: Modifier = Modifier) {
     var tick by remember { mutableLongStateOf(0L) }
     LaunchedEffect(playing) {
-        while (playing) { delay(140); tick++ }
+        while (playing) { delay(50); tick++ }
     }
-    Row(
-        modifier.height(44.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.Bottom,
+    val angle = (tick * 4f) % 360f
+    Box(
+        modifier.background(
+            Brush.verticalGradient(listOf(Color(0xFF2A2118), Color(0xFF171310))),
+            RoundedCornerShape(18.dp),
+        ).padding(14.dp),
     ) {
-        notes.forEachIndexed { index, note ->
-            val wave = if (playing) {
-                val phase = (tick + index * 2) % 8
-                listOf(0.35f, 0.65f, 1f, 0.8f, 0.5f, 0.9f, 0.6f, 0.4f)[phase.toInt()]
-            } else 0.25f
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
-                Box(
-                    Modifier.width(14.dp).fillMaxHeight(wave)
-                        .background(
-                            Brush.verticalGradient(listOf(Amber, Amber.copy(alpha = .35f))),
-                            RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp),
-                        ),
-                )
+        Column(Modifier.fillMaxSize()) {
+            // Cassette label: the song thumbnail sits inside it
+            Box(
+                Modifier.fillMaxWidth().weight(1f)
+                    .background(Color(0xFFF3E9D2), RoundedCornerShape(10.dp))
+                    .padding(8.dp),
+            ) {
+                Artwork(track, Modifier.fillMaxSize().clip(RoundedCornerShape(6.dp)), hd = true)
+            }
+            Spacer(Modifier.height(10.dp))
+            // Tape window with two slowly turning reels
+            Row(
+                Modifier.fillMaxWidth().height(54.dp)
+                    .background(Color(0xFF0D0B09), RoundedCornerShape(27.dp))
+                    .padding(horizontal = 26.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                repeat(2) {
+                    Box(
+                        Modifier.size(42.dp)
+                            .graphicsLayer { rotationZ = angle }
+                            .background(Color(0xFFF3E9D2), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(Modifier.size(14.dp).background(Color(0xFF171310), CircleShape))
+                        Box(Modifier.width(6.dp).fillMaxHeight(.82f).background(Color(0xFF171310), RoundedCornerShape(3.dp)))
+                        Box(Modifier.height(6.dp).fillMaxWidth(.82f).background(Color(0xFF171310), RoundedCornerShape(3.dp)))
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                repeat(2) { Box(Modifier.size(7.dp).background(Color(0xFF8A7B63), CircleShape)) }
             }
         }
     }
