@@ -119,9 +119,25 @@ internal class LyricsRepository(context: Context, private val catalog: MusicCata
                 throw IOException("LRCLIB returned an unreadable response.", error)
             }
         }
-        val best = entries.objects().mapNotNull(song::match).minWithOrNull(
+        var best = entries.objects().mapNotNull(song::match).minWithOrNull(
             compareBy<Match> { it.difference }.thenBy { it.lyrics !is Lyrics.Synced },
-        ) ?: return null
+        )
+        if (best == null) {
+            // Fallback: free-text search, looser matching for regional catalogues
+            val qUrl = "https://lrclib.net/api/search".toHttpUrl().newBuilder()
+                .addQueryParameter("q", "${song.artist} ${song.title}").build()
+            val qEntries = runCatching {
+                http.newCall(Request.Builder().url(qUrl)
+                    .header("User-Agent", "Rhythmos (https://github.com/sakibulhasannirob/Rhythmos)")
+                    .build()).execute().use { r ->
+                    if (r.isSuccessful) JSONArray(r.body?.string() ?: "[]") else JSONArray()
+                }
+            }.getOrDefault(JSONArray())
+            best = qEntries.objects().mapNotNull(song::match).minWithOrNull(
+                compareBy<Match> { it.difference }.thenBy { it.lyrics !is Lyrics.Synced },
+            )
+        }
+        best ?: return null
         currentCoroutineContext().ensureActive()
         cache(song.file, best.entry)
         return best.lyrics
@@ -155,11 +171,16 @@ internal class LyricsRepository(context: Context, private val catalog: MusicCata
         val file: File,
     ) {
         fun match(entry: JSONObject): Match? {
-            if (normalized(entry.optString("trackName")) != expectedTitle ||
-                normalized(entry.optString("artistName")) != expectedArtist
-            ) return null
+            val entryTitle = normalized(entry.optString("trackName"))
+            val entryArtist = normalized(entry.optString("artistName"))
+            val titleOk = entryTitle == expectedTitle ||
+                entryTitle.startsWith(expectedTitle) || expectedTitle.startsWith(entryTitle)
+            val artistOk = entryArtist == expectedArtist ||
+                entryArtist.contains(expectedArtist) || expectedArtist.contains(entryArtist) ||
+                entryArtist.split(" ").firstOrNull() == expectedArtist.split(" ").firstOrNull()
+            if (!titleOk || !artistOk) return null
             val difference = if (duration == null) 0.0 else abs(entry.optDouble("duration") - duration)
-            if (!difference.isFinite() || difference > 5) return null
+            if (!difference.isFinite() || difference > 15) return null
             return Match(entry, entry.toLyrics() ?: return null, difference)
         }
     }
@@ -173,8 +194,15 @@ internal class LyricsRepository(context: Context, private val catalog: MusicCata
         )
         val separators = Regex("""[^\p{L}\p{M}\p{N}]+""")
 
-        fun normalized(text: String) = Normalizer.normalize(text, Normalizer.Form.NFKC)
-            .lowercase(Locale.ROOT).replace("'", "").replace("’", "").replace(separators, " ").trim()
+        fun normalized(text: String): String {
+            var t = Normalizer.normalize(text, Normalizer.Form.NFD)
+                .replace(Regex("\\p{Mn}+"), "")
+            t = Normalizer.normalize(t, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
+            t = t.replace(Regex("\\s*\\([^)]*\\)"), " ")
+                .replace(Regex("\\s+feat\\.?\\s+.*$"), "")
+                .replace(Regex("\\s+ft\\.?\\s+.*$"), "")
+            return t.replace("'", "").replace("’", "").replace(separators, " ").trim()
+        }
     }
 }
 
