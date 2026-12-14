@@ -62,6 +62,15 @@ internal data class OfflineTrack(
     val waitingForNetwork: Boolean = false,
 )
 
+internal data class PlaylistImportUiState(
+    val busy: Boolean = false,
+    val progress: String? = null,
+    val error: String? = null,
+    val result: PlaylistImportResult? = null,
+    val playlistId: String? = null,
+    val playlistName: String? = null,
+)
+
 internal class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as RhythmosApp
     private val library = MusicLibrary(application)
@@ -137,7 +146,11 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
         private set
     var savingCatalog by mutableStateOf(false)
         private set
+    var playlistImport by mutableStateOf(PlaylistImportUiState())
+        private set
     val sleepDeadline get() = app.sleepTimer.deadline
+    val themeSettings get() = app.themeSettings
+    val smartDownloads get() = app.smartDownloads
     var message by mutableStateOf<String?>(null)
         private set
     private var queryJob: Job? = null
@@ -654,6 +667,39 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    /** Imports a public Spotify / YouTube Music playlist link as a new local playlist. */
+    fun importPlaylist(link: String) {
+        if (playlistImport.busy) return
+        playlistImport = PlaylistImportUiState(busy = true, progress = "Reading the playlist link…")
+        viewModelScope.launch {
+            try {
+                val result = PlaylistImporter(app.catalog).import(link) { progress ->
+                    playlistImport = playlistImport.copy(progress = progress)
+                }
+                val date = java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.getDefault())
+                    .format(java.util.Date())
+                val name = (result.name?.trim()?.takeIf(String::isNotEmpty)
+                    ?: "Imported playlist · $date").take(60)
+                val playlist = Playlist(UUID.randomUUID().toString(), name, result.tracks)
+                savePlaylists(listOf(playlist) + playlists)
+                playlistImport = PlaylistImportUiState(
+                    result = result, playlistId = playlist.id, playlistName = playlist.name,
+                )
+                message = "Imported ${result.tracks.size} songs from ${result.sourceLabel}"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: IOException) {
+                playlistImport = PlaylistImportUiState(
+                    error = error.message ?: "Couldn't import that playlist. Try again.",
+                )
+            }
+        }
+    }
+
+    fun clearPlaylistImport() {
+        if (!playlistImport.busy) playlistImport = PlaylistImportUiState()
+    }
+
     fun addToPlaylist(id: String, track: Track) {
         val playlist = playlists.firstOrNull { it.id == id } ?: return
         if (playlist.tracks.any { it.id == track.id }) return
@@ -724,7 +770,14 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun removeDownload(track: Track) {
+        app.smartDownloads.untag(track.id)
         DownloadService.sendRemoveDownload(app, OfflineService::class.java, track.id, false)
+    }
+
+    fun removeSmartDownloads() {
+        val count = app.smartDownloads.removeAll()
+        message = if (count == 0) "No smart downloads to remove"
+            else "Removed $count smart ${if (count == 1) "download" else "downloads"}"
     }
 
     fun storagePermissionDenied() {

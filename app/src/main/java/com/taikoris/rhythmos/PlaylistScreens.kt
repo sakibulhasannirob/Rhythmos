@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,6 +43,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -300,6 +303,95 @@ internal fun AddToPlaylistSheet(track: Track, model: MusicViewModel, close: () -
             }
         }
     }
+}
+
+@Composable
+internal fun PlaylistImportDialog(model: MusicViewModel, close: () -> Unit, openPlaylist: (String) -> Unit) {
+    val state = model.playlistImport
+    var link by rememberSaveable { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = { if (!state.busy) close() },
+        title = { Text("Import playlist") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                when {
+                    state.busy -> {
+                        Text(state.progress ?: "Importing…", color = Secondary)
+                        LinearProgressIndicator(Modifier.fillMaxWidth(), color = Amber)
+                    }
+                    state.result != null -> {
+                        val result = state.result
+                        Text(
+                            "“${state.playlistName}” is in your playlists — " +
+                                "${result.tracks.size} ${if (result.tracks.size == 1) "song" else "songs"} " +
+                                "added from ${result.sourceLabel}.",
+                        )
+                        if (result.truncated) {
+                            Text(
+                                "Only the first songs were imported. Very long playlists are capped " +
+                                    "so matching stays quick.",
+                                color = Secondary, style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        if (result.unmatched.isNotEmpty()) {
+                            Text(
+                                "${result.unmatched.size} couldn't be matched:",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Column(
+                                Modifier.heightIn(max = 150.dp).verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                for (song in result.unmatched) {
+                                    Text(song, color = Secondary, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        Text(
+                            "Paste a public Spotify or YouTube Music playlist link. " +
+                                "Spotify songs are matched on YouTube Music automatically.",
+                            color = Secondary,
+                        )
+                        OutlinedTextField(
+                            value = link,
+                            onValueChange = { link = it },
+                            label = { Text("Playlist link") },
+                            placeholder = { Text("https://open.spotify.com/playlist/…") },
+                            singleLine = true,
+                            isError = state.error != null,
+                            supportingText = state.error?.let { { Text(it) } },
+                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(
+                                onDone = { if (link.isNotBlank()) model.importPlaylist(link) },
+                            ),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            when {
+                state.busy -> TextButton(onClick = {}, enabled = false) { Text("Importing…") }
+                state.result != null -> TextButton(onClick = {
+                    val id = state.playlistId
+                    close()
+                    if (id != null) openPlaylist(id)
+                }) { Text("Open playlist") }
+                else -> TextButton(
+                    enabled = link.isNotBlank(),
+                    onClick = { model.importPlaylist(link) },
+                ) { Text("Import") }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = close, enabled = !state.busy) {
+                Text(if (state.result != null) "Done" else "Cancel")
+            }
+        },
+    )
 }
 
 @Composable

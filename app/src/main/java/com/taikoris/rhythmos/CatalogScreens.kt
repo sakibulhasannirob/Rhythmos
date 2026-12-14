@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.DownloadDone
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FileOpen
@@ -62,6 +63,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -73,6 +76,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -378,6 +382,7 @@ internal fun LibraryScreen(
         return
     }
     var creatingPlaylist by rememberSaveable { mutableStateOf(false) }
+    var importingPlaylist by rememberSaveable { mutableStateOf(false) }
     val tracks = when (collection) {
         Collection.Liked -> model.favorites
         Collection.Downloads -> model.offline.filter { it.state == Download.STATE_COMPLETED }.map { it.track }
@@ -396,11 +401,18 @@ internal fun LibraryScreen(
                 }
             }
             Spacer(Modifier.height(9.dp))
-            if (collection == Collection.Playlists && model.playlists.isNotEmpty()) {
-                TextButton(onClick = { creatingPlaylist = true }) {
-                    Icon(Icons.Outlined.Add, null, Modifier.size(20.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("New playlist")
+            if (collection == Collection.Playlists) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { creatingPlaylist = true }) {
+                        Icon(Icons.Outlined.Add, null, Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("New playlist")
+                    }
+                    TextButton(onClick = { importingPlaylist = true }) {
+                        Icon(Icons.Outlined.Download, null, Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Import playlist")
+                    }
                 }
             } else if (collection == Collection.Downloads || tracks.isNotEmpty()) {
                 Row(
@@ -468,6 +480,16 @@ internal fun LibraryScreen(
             creatingPlaylist = false
         }
     }
+    if (importingPlaylist) {
+        PlaylistImportDialog(model, {
+            importingPlaylist = false
+            model.clearPlaylistImport()
+        }) { id ->
+            importingPlaylist = false
+            model.clearPlaylistImport()
+            openPlaylist(id)
+        }
+    }
 }
 
 @Composable
@@ -514,11 +536,20 @@ internal fun TrackRow(
 }
 
 @Composable
-internal fun Artwork(track: Track, modifier: Modifier = Modifier, scale: ContentScale = ContentScale.Crop) =
-    Artwork(track.artwork, modifier, scale)
+internal fun Artwork(
+    track: Track,
+    modifier: Modifier = Modifier,
+    scale: ContentScale = ContentScale.Crop,
+    hd: Boolean = false,
+) = Artwork(track.artwork, modifier, scale, hd)
 
 @Composable
-internal fun Artwork(url: String?, modifier: Modifier = Modifier, scale: ContentScale = ContentScale.Crop) {
+internal fun Artwork(
+    url: String?,
+    modifier: Modifier = Modifier,
+    scale: ContentScale = ContentScale.Crop,
+    hd: Boolean = false,
+) {
     Box(modifier.background(Raised), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val radius = size.minDimension * .34f
@@ -528,7 +559,25 @@ internal fun Artwork(url: String?, modifier: Modifier = Modifier, scale: Content
             drawCircle(Amber.copy(alpha = .4f), radius * .16f)
         }
         if (url != null) {
-            AsyncImage(url, contentDescription = null, Modifier.fillMaxSize(), contentScale = scale)
+            // HD source, decoded at a size that matches where it is shown:
+            // lists stay light, now-playing gets the full-resolution image.
+            val candidates = remember(url) { artworkFallbacks(hdArtworkUrl(url)) }
+            var attempt by remember(url) { mutableIntStateOf(0) }
+            val context = LocalContext.current
+            val request = remember(candidates, attempt, hd) {
+                coil.request.ImageRequest.Builder(context)
+                    .data(candidates.getOrNull(attempt))
+                    .size(if (hd) 1080 else 480)
+                    .crossfade(true)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = scale,
+                onError = { if (attempt < candidates.lastIndex) attempt++ },
+            )
         }
     }
 }
