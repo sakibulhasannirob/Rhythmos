@@ -201,24 +201,60 @@ internal class MusicCatalog {
     }
 
     private fun readStreams(id: String, now: Long): Streams {
-        val client = baseClient("VISIONOS", "1.02", webClient(MUSIC_ORIGIN).visitor)
-            .put("deviceMake", "Apple")
-            .put("deviceModel", "RealityDevice17,1")
-            .put("osName", "visionOS")
-            .put("osVersion", "26.5.23O471")
-            .put("userAgent", AUDIO_UA)
-        val response = call(VIDEO_ORIGIN, "player", "101", client, AUDIO_UA, JSONObject().put("videoId", id))
-        val status = response.optJSONObject("playabilityStatus")
-        if (status?.optString("status") != "OK") {
-            throw IOException(status?.optString("reason")?.takeIf(String::isNotBlank)
-                ?: "YouTube is unable to play this video.")
+        // YouTube sometimes refuses one client (bot check / region / format
+        // limits) while another client still gets playable streams, so try
+        // several clients before giving up on the track.
+        val visitor = webClient(MUSIC_ORIGIN).visitor
+        val attempts = listOf(
+            Triple("101", AUDIO_UA, baseClient("VISIONOS", "1.02", visitor)
+                .put("deviceMake", "Apple")
+                .put("deviceModel", "RealityDevice17,1")
+                .put("osName", "visionOS")
+                .put("osVersion", "26.5.23O471")
+                .put("userAgent", AUDIO_UA)),
+            Triple("28", ANDROID_VR_UA, baseClient("ANDROID_VR", "1.65.10", visitor)
+                .put("deviceMake", "Oculus")
+                .put("deviceModel", "Quest 3")
+                .put("osName", "Android")
+                .put("osVersion", "12L")
+                .put("androidSdkVersion", 32)
+                .put("userAgent", ANDROID_VR_UA)),
+            Triple("5", IOS_UA, baseClient("IOS", "20.10.4", visitor)
+                .put("deviceMake", "Apple")
+                .put("deviceModel", "iPhone16,2")
+                .put("osName", "iPhone")
+                .put("osVersion", "18.3.2.22D82")
+                .put("userAgent", IOS_UA)),
+            Triple("67", WEB_UA, baseClient("WEB_REMIX", webClient(MUSIC_ORIGIN).version, visitor)),
+        )
+        var chosen: JSONObject? = null
+        var lastReason: String? = null
+        for ((clientId, ua, client) in attempts) {
+            val origin = if (clientId == "67") MUSIC_ORIGIN else VIDEO_ORIGIN
+            val candidate = runCatching {
+                call(origin, "player", clientId, client, ua, JSONObject().put("videoId", id))
+            }.getOrNull() ?: continue
+            val status = candidate.optJSONObject("playabilityStatus")
+            val hasAudio = candidate.path("streamingData")?.optJSONArray("adaptiveFormats")
+                .objects().any { it.optString("mimeType").startsWith("audio/") && it.mediaUri() != null }
+            if (status?.optString("status") == "OK" && hasAudio) {
+                chosen = candidate
+                break
+            }
+            lastReason = status?.optString("reason")?.takeIf(String::isNotBlank) ?: lastReason
+            if (chosen == null && status?.optString("status") == "OK") chosen = candidate
         }
+        val response = chosen
+            ?: throw IOException(lastReason ?: "YouTube is unable to play this video.")
         val formats = response.path("streamingData")?.optJSONArray("adaptiveFormats").objects().toList()
         fun audio(itag: Int): Uri? =
             formats.filter { it.optInt("itag") == itag }.mapNotNull { format ->
                 format.mediaUri()?.let { it to (format.path("audioTrack")?.optBoolean("audioIsDefault") == true) }
             }.maxByOrNull { if (it.second) 1 else 0 }?.first
-        val audio = audio(141) ?: audio(140) ?: audio(139)
+        val audio = audio(141) ?: audio(140) ?: audio(251) ?: audio(139) ?: audio(250) ?: audio(249)
+            ?: formats.filter { it.optString("mimeType").startsWith("audio/") }
+                .sortedByDescending { it.optInt("bitrate") }
+                .firstNotNullOfOrNull { it.mediaUri() }
         val lowAudio = (audio(139) ?: audio(249) ?: audio(250))?.takeIf { it != audio }
         val videos = formats.asSequence().filter {
             val mime = it.optString("mimeType")
@@ -348,6 +384,8 @@ internal class MusicCatalog {
     )
 
     companion object {
+        const val ANDROID_VR_UA = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+        const val IOS_UA = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
         const val AUDIO_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
         private const val WEB_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
         private const val MUSIC_ORIGIN = "https://music.youtube.com"
