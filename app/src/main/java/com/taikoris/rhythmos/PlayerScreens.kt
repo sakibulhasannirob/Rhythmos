@@ -839,12 +839,5 @@ private fun VinylArtwork(track: Track, playing: Boolean, modifier: Modifier = Mo
         ) {
             Artwork(track, Modifier.fillMaxSize().clip(CircleShape), hd = true)
         }
-        Box(
-            Modifier.fillMaxSize(.20f).background(Color(0xFF111111), CircleShape)
-                .padding(6.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(Modifier.fillMaxSize(.45f).background(Amber, CircleShape))
-        }
     }
 }
