@@ -13,8 +13,24 @@ android {
         applicationId = "com.taikoris.rhythmos"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
-        versionName = "2.4.0"
+        versionCode = 19
+        versionName = "2.4.3"
+    }
+
+    val keystorePath = System.getenv("RHYTHMOS_KEYSTORE")
+    if (!keystorePath.isNullOrBlank()) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("RHYTHMOS_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("RHYTHMOS_KEY_ALIAS") ?: "rhythmos"
+                keyPassword = System.getenv("RHYTHMOS_KEYSTORE_PASSWORD")
+            }
+        }
+        buildTypes {
+            getByName("debug") { signingConfig = signingConfigs.getByName("release") }
+            getByName("release") { signingConfig = signingConfigs.getByName("release") }
+        }
     }
 
     sourceSets.getByName("main").assets.srcDir(rootProject.file("licenses"))
