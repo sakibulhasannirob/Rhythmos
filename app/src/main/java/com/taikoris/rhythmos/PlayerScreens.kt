@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -264,7 +265,9 @@ internal fun NowPlaying(
                             .fillMaxWidth().aspectRatio(artworkAspect)
                             .clip(RoundedCornerShape(20.dp)),
                     )
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(10.dp))
+                    SaReGaMaBars(model.playback.playing, Modifier.widthIn(max = 380.dp).fillMaxWidth())
+                    Spacer(Modifier.height(10.dp))
                     PlayingControls(track, model, queue, lyrics, Modifier.widthIn(max = 460.dp).fillMaxWidth())
                 }
             }
@@ -786,6 +789,38 @@ internal fun SleepTimerSheet(deadline: Long, close: () -> Unit, start: (Int) -> 
                 if (remaining > 0) {
                     TextButton(onClick = { cancel(); close() }) { Text("Cancel timer") }
                 }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun SaReGaMaBars(playing: Boolean, modifier: Modifier = Modifier) {
+    val notes = listOf("সা", "রে", "গা", "মা", "পা", "ধা", "নি", "সা")
+    var tick by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(playing) {
+        while (playing) { delay(140); tick++ }
+    }
+    Row(
+        modifier.height(44.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        notes.forEachIndexed { index, note ->
+            val wave = if (playing) {
+                val phase = (tick + index * 2) % 8
+                listOf(0.35f, 0.65f, 1f, 0.8f, 0.5f, 0.9f, 0.6f, 0.4f)[phase.toInt()]
+            } else 0.25f
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
+                Box(
+                    Modifier.width(14.dp).fillMaxHeight(wave)
+                        .background(
+                            Brush.verticalGradient(listOf(Amber, Amber.copy(alpha = .35f))),
+                            RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp),
+                        ),
+                )
+                Text(note, style = MaterialTheme.typography.labelSmall, color = Secondary)
             }
         }
     }
