@@ -69,7 +69,7 @@ internal class GitHubUpdateFeed(private val http: OkHttpClient) {
     }
 
     companion object {
-        private const val LATEST_RELEASE_API = "https://api.github.com/repositories/1476575446/releases/latest"
+        private const val LATEST_RELEASE_API = "https://api.github.com/repos/sakibulhasannirob/Rhythmos/releases/latest"
         private val ASSET_DIGEST = Regex(
             "<clipboard-copy[^>]*aria-label=\"Copy to clipboard digest for Rhythmos\\.apk\"[^>]*value=\"sha256:([0-9a-f]{64})\"",
         )

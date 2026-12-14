@@ -119,7 +119,7 @@ internal fun AboutScreen(version: String, close: () -> Unit, showThirdParty: () 
         }
         AboutEntrance(2) {
             SettingsSection("Project") {
-                SettingsLink(Icons.Outlined.Code, "Source code", "taikoris/Rhythmos on GitHub", external = true) { openLink(PROJECT_URL) }
+                SettingsLink(Icons.Outlined.Code, "Source code", "sakibulhasannirob/Rhythmos on GitHub", external = true) { openLink(PROJECT_URL) }
                 SettingsDivider()
                 SettingsLink(Icons.Outlined.History, "Release history", external = true) { openLink(RELEASES_URL) }
                 SettingsDivider()

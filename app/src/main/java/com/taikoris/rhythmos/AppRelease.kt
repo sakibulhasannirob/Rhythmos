@@ -8,7 +8,7 @@ import java.io.IOException
 import java.security.MessageDigest
 import org.json.JSONObject
 
-internal const val PROJECT_URL = "https://github.com/taikoris/Rhythmos"
+internal const val PROJECT_URL = "https://github.com/sakibulhasannirob/Rhythmos"
 internal const val RELEASES_URL = "$PROJECT_URL/releases"
 
 internal data class AppRelease(
