@@ -226,6 +226,16 @@ internal class MusicCatalog {
                 .put("osVersion", "18.3.2.22D82")
                 .put("userAgent", IOS_UA)),
             Triple("67", WEB_UA, baseClient("WEB_REMIX", webClient(MUSIC_ORIGIN).version, visitor)),
+            Triple("7", TV_UA, baseClient("TVHTML5", "7.20250101.10.00", visitor)
+                .put("userAgent", TV_UA)),
+            Triple("3", ANDROID_UA, baseClient("ANDROID", "20.10.38", visitor)
+                .put("deviceMake", "Google")
+                .put("deviceModel", "Pixel 8")
+                .put("osName", "Android")
+                .put("osVersion", "14")
+                .put("androidSdkVersion", 34)
+                .put("userAgent", ANDROID_UA)),
+            Triple("1", WEB_UA, baseClient("WEB", webClient(VIDEO_ORIGIN).version, visitor)),
         )
         var chosen: JSONObject? = null
         var lastReason: String? = null
@@ -384,6 +394,8 @@ internal class MusicCatalog {
     )
 
     companion object {
+        const val TV_UA = "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebkit/538.1 (KHTML, like Gecko) SamsungBrowser/1.1 TV Safari/538.1"
+        const val ANDROID_UA = "com.google.android.youtube/20.10.38 (Linux; U; Android 14; Pixel 8 Build/AP2A.240905.003) gzip"
         const val ANDROID_VR_UA = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
         const val IOS_UA = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
         const val AUDIO_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
