@@ -820,7 +820,6 @@ private fun SaReGaMaBars(playing: Boolean, modifier: Modifier = Modifier) {
                             RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp),
                         ),
                 )
-                Text(note, style = MaterialTheme.typography.labelSmall, color = Secondary)
             }
         }
     }
