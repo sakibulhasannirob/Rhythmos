@@ -201,70 +201,94 @@ internal class MusicCatalog {
     }
 
     private fun readStreams(id: String, now: Long): Streams {
-        // YouTube sometimes refuses one client (bot check / region / format
-        // limits) while another client still gets playable streams, so try
-        // several clients before giving up on the track.
+        // YouTube keeps retiring clients: IOS now answers SABR-only (no direct
+        // URLs) and ANDROID_VR stream URLs are gated with 403s part-way
+        // through a track. VISIONOS and IOS_PRODUCER still return direct,
+        // cipher-free URLs with no PO token, so they lead the ladder. A
+        // candidate is only accepted once its audio URL actually answers a
+        // bounded range request with the issuing client's user agent, so a
+        // gated or expired URL falls through to the next client instead of
+        // surfacing as "track unavailable" during playback.
         val visitor = webClient(MUSIC_ORIGIN).visitor
-        val attempts = listOf(
-            Triple("101", AUDIO_UA, baseClient("VISIONOS", "1.02", visitor)
-                .put("deviceMake", "Apple")
-                .put("deviceModel", "RealityDevice17,1")
-                .put("osName", "visionOS")
-                .put("osVersion", "26.5.23O471")
-                .put("userAgent", AUDIO_UA)),
-            Triple("28", ANDROID_VR_UA, baseClient("ANDROID_VR", "1.65.10", visitor)
-                .put("deviceMake", "Oculus")
-                .put("deviceModel", "Quest 3")
-                .put("osName", "Android")
-                .put("osVersion", "12L")
-                .put("androidSdkVersion", 32)
-                .put("userAgent", ANDROID_VR_UA)),
-            Triple("5", IOS_UA, baseClient("IOS", "20.10.4", visitor)
-                .put("deviceMake", "Apple")
-                .put("deviceModel", "iPhone16,2")
-                .put("osName", "iPhone")
-                .put("osVersion", "18.3.2.22D82")
-                .put("userAgent", IOS_UA)),
-            Triple("67", WEB_UA, baseClient("WEB_REMIX", webClient(MUSIC_ORIGIN).version, visitor)),
-            Triple("7", TV_UA, baseClient("TVHTML5", "7.20250101.10.00", visitor)
-                .put("userAgent", TV_UA)),
-            Triple("3", ANDROID_UA, baseClient("ANDROID", "20.10.38", visitor)
-                .put("deviceMake", "Google")
-                .put("deviceModel", "Pixel 8")
-                .put("osName", "Android")
-                .put("osVersion", "14")
-                .put("androidSdkVersion", 34)
-                .put("userAgent", ANDROID_UA)),
-            Triple("1", WEB_UA, baseClient("WEB", webClient(VIDEO_ORIGIN).version, visitor)),
-        )
-        var chosen: JSONObject? = null
-        var lastReason: String? = null
-        for ((clientId, ua, client) in attempts) {
-            val origin = if (clientId == "67") MUSIC_ORIGIN else VIDEO_ORIGIN
-            val candidate = runCatching {
-                call(origin, "player", clientId, client, ua, JSONObject().put("videoId", id))
-            }.getOrNull() ?: continue
-            val status = candidate.optJSONObject("playabilityStatus")
-            val hasAudio = candidate.path("streamingData")?.optJSONArray("adaptiveFormats")
-                .objects().any { it.optString("mimeType").startsWith("audio/") && it.mediaUri() != null }
-            if (status?.optString("status") == "OK" && hasAudio) {
-                chosen = candidate
-                break
-            }
-            lastReason = status?.optString("reason")?.takeIf(String::isNotBlank) ?: lastReason
-            if (chosen == null && status?.optString("status") == "OK") chosen = candidate
+        fun attempts(visitorData: String, regionOverride: String?): List<Triple<String, String, JSONObject>> {
+            fun client(name: String, version: String) = baseClient(name, version, visitorData)
+                .apply { regionOverride?.let { put("gl", it) } }
+            return listOf(
+                Triple("101", AUDIO_UA, client("VISIONOS", "1.02")
+                    .put("deviceMake", "Apple")
+                    .put("deviceModel", "RealityDevice17,1")
+                    .put("osName", "visionOS")
+                    .put("osVersion", "26.5.23O471")
+                    .put("userAgent", AUDIO_UA)),
+                Triple("92", IOS_PRODUCER_UA, client("IOS_PRODUCER", "0.147.945")
+                    .put("deviceMake", "Apple")
+                    .put("deviceModel", "iPhone16,2")
+                    .put("osName", "iPhone")
+                    .put("osVersion", "18.3.2.22D82")
+                    .put("userAgent", IOS_PRODUCER_UA)),
+                Triple("67", WEB_UA, client("WEB_REMIX", webClient(MUSIC_ORIGIN).version)),
+                Triple("7", TV_UA, client("TVHTML5", "7.20250101.10.00")
+                    .put("userAgent", TV_UA)),
+                Triple("3", ANDROID_UA, client("ANDROID", "20.10.38")
+                    .put("deviceMake", "Google")
+                    .put("deviceModel", "Pixel 8")
+                    .put("osName", "Android")
+                    .put("osVersion", "14")
+                    .put("androidSdkVersion", 34)
+                    .put("userAgent", ANDROID_UA)),
+                Triple("28", ANDROID_VR_UA, client("ANDROID_VR", "1.65.10")
+                    .put("deviceMake", "Oculus")
+                    .put("deviceModel", "Quest 3")
+                    .put("osName", "Android")
+                    .put("osVersion", "12L")
+                    .put("androidSdkVersion", 32)
+                    .put("userAgent", ANDROID_VR_UA)),
+                Triple("1", WEB_UA, client("WEB", webClient(VIDEO_ORIGIN).version)),
+            )
         }
-        val response = chosen
+        var chosen: JSONObject? = null
+        var chosenUa = AUDIO_UA
+        var fallback: JSONObject? = null
+        var fallbackUa = AUDIO_UA
+        var lastReason: String? = null
+        // Second pass without visitor data (a flagged visitor session can get
+        // every client bot-checked) and with a US region, in case the track
+        // is region-limited for the device locale.
+        val passes = listOf(attempts(visitor, null), attempts("", "US").take(2))
+        outer@ for (pass in passes) {
+            for ((clientId, ua, client) in pass) {
+                val origin = if (clientId == "67") MUSIC_ORIGIN else VIDEO_ORIGIN
+                val candidate = runCatching {
+                    call(origin, "player", clientId, client, ua, JSONObject().put("videoId", id))
+                }.getOrNull() ?: continue
+                val status = candidate.optJSONObject("playabilityStatus")
+                if (status?.optString("status") != "OK") {
+                    lastReason = status?.optString("reason")?.takeIf(String::isNotBlank) ?: lastReason
+                    continue
+                }
+                val audioUri = pickAudio(candidate)
+                if (audioUri == null) continue
+                if (fallback == null) {
+                    fallback = candidate
+                    fallbackUa = ua
+                }
+                if (probeStream(audioUri, ua)) {
+                    chosen = candidate
+                    chosenUa = ua
+                    break@outer
+                }
+            }
+            if (chosen != null) break
+        }
+        val response = chosen ?: fallback
             ?: throw IOException(lastReason ?: "YouTube is unable to play this video.")
+        val userAgent = if (chosen != null) chosenUa else fallbackUa
         val formats = response.path("streamingData")?.optJSONArray("adaptiveFormats").objects().toList()
         fun audio(itag: Int): Uri? =
             formats.filter { it.optInt("itag") == itag }.mapNotNull { format ->
                 format.mediaUri()?.let { it to (format.path("audioTrack")?.optBoolean("audioIsDefault") == true) }
             }.maxByOrNull { if (it.second) 1 else 0 }?.first
-        val audio = audio(141) ?: audio(140) ?: audio(251) ?: audio(139) ?: audio(250) ?: audio(249)
-            ?: formats.filter { it.optString("mimeType").startsWith("audio/") }
-                .sortedByDescending { it.optInt("bitrate") }
-                .firstNotNullOfOrNull { it.mediaUri() }
+        val audio = pickAudio(response)
         val lowAudio = (audio(139) ?: audio(249) ?: audio(250))?.takeIf { it != audio }
         val videos = formats.asSequence().filter {
             val mime = it.optString("mimeType")
@@ -283,8 +307,41 @@ internal class MusicCatalog {
             it.getQueryParameter("expire")?.toLongOrNull()?.times(1_000)
         }.minOrNull()
         return Streams(track, audio, lowAudio, videos, captions,
-            minOf(expiry?.minus(60_000) ?: Long.MAX_VALUE, now + 1_200_000))
+            minOf(expiry?.minus(60_000) ?: Long.MAX_VALUE, now + 1_200_000), userAgent)
     }
+
+    /** Best direct audio URL in a player response, muxed formats included. */
+    private fun pickAudio(response: JSONObject): Uri? {
+        val streaming = response.path("streamingData") ?: return null
+        val adaptive = streaming.optJSONArray("adaptiveFormats").objects().toList()
+        fun audio(itag: Int): Uri? =
+            adaptive.filter { it.optInt("itag") == itag }.mapNotNull { format ->
+                format.mediaUri()?.let { it to (format.path("audioTrack")?.optBoolean("audioIsDefault") == true) }
+            }.maxByOrNull { if (it.second) 1 else 0 }?.first
+        return audio(141) ?: audio(140) ?: audio(251) ?: audio(139) ?: audio(250) ?: audio(249)
+            ?: adaptive.filter { it.optString("mimeType").startsWith("audio/") }
+                .sortedByDescending { it.optInt("bitrate") }
+                .firstNotNullOfOrNull { it.mediaUri() }
+            // SABR-only responses still carry a muxed progressive format;
+            // ExoPlayer can play its audio track when nothing else exists.
+            ?: streaming.optJSONArray("formats").objects()
+                .sortedByDescending { it.optInt("bitrate") }
+                .firstNotNullOfOrNull { it.mediaUri() }
+    }
+
+    /** A stream URL is only useful if googlevideo actually serves it. */
+    private fun probeStream(uri: Uri, userAgent: String): Boolean {
+        val request = Request.Builder().url(uri.toString())
+            .header("User-Agent", userAgent)
+            .header("Range", "bytes=0-1023")
+            .build()
+        return runCatching {
+            http.newCall(request).execute().use { it.code in 200..299 }
+        }.getOrDefault(false)
+    }
+
+    /** User agent googlevideo expects for the cached stream of [id]. */
+    fun streamUserAgent(id: String): String = streams[id]?.userAgent ?: AUDIO_UA
 
     private fun JSONObject.mediaUri(): Uri? = Uri.parse(optString("url")).takeIf {
         it.scheme == "https" && it.host?.endsWith(".googlevideo.com") == true
@@ -355,7 +412,7 @@ internal class MusicCatalog {
             .post(body.put("context", context).toString().toRequestBody(JSON))
         val visitor = client.optString("visitorData")
         if (visitor.isNotBlank()) request.header("X-Goog-Visitor-Id", visitor)
-        if (numericClient != "101") request.header("Cookie", CONSENT)
+        if (numericClient != "101" && numericClient != "92") request.header("Cookie", CONSENT)
         return try {
             JSONObject(execute(request.build()))
         } catch (error: org.json.JSONException) {
@@ -391,13 +448,14 @@ internal class MusicCatalog {
         val videos: List<VideoStream>,
         val captions: List<CaptionTrack>,
         val expiresAt: Long,
+        val userAgent: String = AUDIO_UA,
     )
 
     companion object {
         const val TV_UA = "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebkit/538.1 (KHTML, like Gecko) SamsungBrowser/1.1 TV Safari/538.1"
         const val ANDROID_UA = "com.google.android.youtube/20.10.38 (Linux; U; Android 14; Pixel 8 Build/AP2A.240905.003) gzip"
         const val ANDROID_VR_UA = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-        const val IOS_UA = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+        const val IOS_PRODUCER_UA = "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
         const val AUDIO_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
         private const val WEB_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
         private const val MUSIC_ORIGIN = "https://music.youtube.com"

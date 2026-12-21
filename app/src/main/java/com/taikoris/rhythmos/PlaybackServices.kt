@@ -84,7 +84,18 @@ class RhythmosApp : Application() {
     }
     private fun upstream(network: HttpDataSource.Factory = http) = ResolvingDataSource.Factory(
         DefaultDataSource.Factory(this, network),
-    ) { spec -> spec.withUri(resolveStream(spec.uri)) }
+    ) { spec ->
+        val uri = resolveStream(spec.uri)
+        if (uri.host?.endsWith(".googlevideo.com") == true) {
+            // googlevideo checks the user agent against the issuing client.
+            val id = spec.uri.lastPathSegment.orEmpty().substringBefore('.')
+            spec.buildUpon().setUri(uri)
+                .setHttpRequestHeaders(mapOf("User-Agent" to catalog.streamUserAgent(id)))
+                .build()
+        } else {
+            spec.withUri(uri)
+        }
+    }
     private val videoUpstream by lazy { upstream() }
     @Volatile private var audioPriority = false
     private val downloadManager = lazy {
@@ -137,7 +148,10 @@ class RhythmosApp : Application() {
             val format = uri.getQueryParameter("itag")
             // Byte ranges belong to one encoding, including when the requested quality falls back to another format.
             val key = format?.let { "${spec.uri}#$it" } ?: uri.toString()
-            spec.buildUpon().setUri(uri).setKey(key).build()
+            val id = spec.uri.lastPathSegment.orEmpty().substringBefore('.')
+            spec.buildUpon().setUri(uri).setKey(key)
+                .setHttpRequestHeaders(mapOf("User-Agent" to catalog.streamUserAgent(id)))
+                .build()
         }
         val remoteAudio = CacheDataSource.Factory()
             .setCache(offlineCache)

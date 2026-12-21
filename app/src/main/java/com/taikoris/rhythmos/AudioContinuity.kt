@@ -23,6 +23,8 @@ internal class AudioContinuity(private val app: RhythmosApp, private val player:
     private var currentItem: MediaItem? = null
     private var currentTrack: Track? = null
     private var bufferingSince = 0L
+    private var errorRetries = 0
+    private var retryItem: MediaItem? = null
     private val review = Runnable { inspectPlayback() }
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -48,6 +50,34 @@ internal class AudioContinuity(private val app: RhythmosApp, private val player:
     init {
         player.addListener(this)
         handler.post(review)
+    }
+
+    override fun onPlayerError(error: PlaybackException) {
+        // A gated/expired stream URL (403/410) or a dropped connection should
+        // heal itself: forget the cached stream, resolve a fresh one from the
+        // client ladder, and resume where playback stopped. Only give up to
+        // the manual "tap play to retry" message after a few attempts.
+        val item = player.currentMediaItem ?: return
+        if (item != retryItem) {
+            retryItem = item
+            errorRetries = 0
+        }
+        val id = Track.fromItem(item)?.youtubeVideoId ?: return
+        if (!player.playWhenReady || errorRetries >= 3) return
+        errorRetries += 1
+        val position = player.currentPosition.coerceAtLeast(0)
+        val index = player.currentMediaItemIndex
+        handler.postDelayed({
+            if (closed || player.currentMediaItem != item || !player.playWhenReady) return@postDelayed
+            app.catalog.forgetStream(id)
+            player.seekTo(index, position)
+            player.prepare()
+            player.play()
+        }, 600L * errorRetries)
+    }
+
+    override fun onPlaybackStateChanged(state: Int) {
+        if (state == Player.STATE_READY) errorRetries = 0
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
