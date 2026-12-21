@@ -63,7 +63,7 @@ internal class AudioContinuity(private val app: RhythmosApp, private val player:
             errorRetries = 0
         }
         val id = Track.fromItem(item)?.youtubeVideoId ?: return
-        if (!player.playWhenReady || errorRetries >= 3) return
+        if (!player.playWhenReady || errorRetries >= app.catalog.cachedStreamConfig().errorRetries) return
         errorRetries += 1
         val position = player.currentPosition.coerceAtLeast(0)
         val index = player.currentMediaItemIndex

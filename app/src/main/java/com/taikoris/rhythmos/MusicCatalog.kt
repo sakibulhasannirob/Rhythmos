@@ -23,6 +23,8 @@ internal class MusicCatalog {
     private val captionsHttp by lazy { http.newBuilder().followRedirects(false).build() }
     private val webClients = ConcurrentHashMap<String, WebClient>()
     private val streams = ConcurrentHashMap<String, Streams>()
+    @Volatile private var streamConfig: StreamConfig = StreamConfig.DEFAULT
+    @Volatile private var streamConfigUntil = 0L
 
     suspend fun search(query: String, filter: SearchFilter, cursor: SearchCursor? = null): SearchPage =
         coroutineScope {
@@ -200,85 +202,112 @@ internal class MusicCatalog {
         return result
     }
 
+    /** Last known config without any network fetch (safe on the main thread). */
+    fun cachedStreamConfig(): StreamConfig = streamConfig
+
+    /**
+     * Current stream-client config, refreshed from the repo-hosted JSON at
+     * most once per TTL. Any failure keeps the last good config (initially
+     * the built-in v2.5.3 ladder), so playback never depends on the fetch.
+     */
+    fun currentStreamConfig(forceRefresh: Boolean = false): StreamConfig {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh && now < streamConfigUntil) return streamConfig
+        synchronized(this) {
+            if (!forceRefresh && System.currentTimeMillis() < streamConfigUntil) return streamConfig
+            val fetched = runCatching {
+                val request = Request.Builder().url(StreamConfig.CONFIG_URL)
+                    .header("User-Agent", "Rhythmos")
+                    .header("Cache-Control", "no-cache")
+                    .build()
+                // Short timeout: a slow config host must not stall playback.
+                http.newBuilder().callTimeout(java.time.Duration.ofSeconds(5)).build()
+                    .newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) null
+                        else response.body?.string()?.takeIf { it.length <= 65_536 }
+                            ?.let(StreamConfig::parse)
+                    }
+            }.getOrNull()
+            if (fetched != null) streamConfig = fetched
+            // Retry sooner after a failed fetch than after a good one.
+            streamConfigUntil = System.currentTimeMillis() +
+                if (fetched != null) StreamConfig.CACHE_TTL_MS else 15 * 60 * 1_000L
+            return streamConfig
+        }
+    }
+
     private fun readStreams(id: String, now: Long): Streams {
         // YouTube keeps retiring clients: IOS now answers SABR-only (no direct
         // URLs) and ANDROID_VR stream URLs are gated with 403s part-way
-        // through a track. VISIONOS and IOS_PRODUCER still return direct,
-        // cipher-free URLs with no PO token, so they lead the ladder. A
-        // candidate is only accepted once its audio URL actually answers a
-        // bounded range request with the issuing client's user agent, so a
-        // gated or expired URL falls through to the next client instead of
-        // surfacing as "track unavailable" during playback.
+        // through a track. The ladder therefore comes from the remote config
+        // (config/stream-clients.json in the repo, built-in defaults as
+        // fallback) so a newly blocked client can be swapped out server-side
+        // without an APK update. A candidate is only accepted once its audio
+        // URL actually answers a bounded range request with the issuing
+        // client's user agent, so a gated or expired URL falls through to the
+        // next client instead of surfacing as "track unavailable" in playback.
         val visitor = webClient(MUSIC_ORIGIN).visitor
-        fun attempts(visitorData: String, regionOverride: String?): List<Triple<String, String, JSONObject>> {
-            fun client(name: String, version: String) = baseClient(name, version, visitorData)
-                .apply { regionOverride?.let { put("gl", it) } }
-            return listOf(
-                Triple("101", AUDIO_UA, client("VISIONOS", "1.02")
-                    .put("deviceMake", "Apple")
-                    .put("deviceModel", "RealityDevice17,1")
-                    .put("osName", "visionOS")
-                    .put("osVersion", "26.5.23O471")
-                    .put("userAgent", AUDIO_UA)),
-                Triple("92", IOS_PRODUCER_UA, client("IOS_PRODUCER", "0.147.945")
-                    .put("deviceMake", "Apple")
-                    .put("deviceModel", "iPhone16,2")
-                    .put("osName", "iPhone")
-                    .put("osVersion", "18.3.2.22D82")
-                    .put("userAgent", IOS_PRODUCER_UA)),
-                Triple("67", WEB_UA, client("WEB_REMIX", webClient(MUSIC_ORIGIN).version)),
-                Triple("7", TV_UA, client("TVHTML5", "7.20250101.10.00")
-                    .put("userAgent", TV_UA)),
-                Triple("3", ANDROID_UA, client("ANDROID", "20.10.38")
-                    .put("deviceMake", "Google")
-                    .put("deviceModel", "Pixel 8")
-                    .put("osName", "Android")
-                    .put("osVersion", "14")
-                    .put("androidSdkVersion", 34)
-                    .put("userAgent", ANDROID_UA)),
-                Triple("28", ANDROID_VR_UA, client("ANDROID_VR", "1.65.10")
-                    .put("deviceMake", "Oculus")
-                    .put("deviceModel", "Quest 3")
-                    .put("osName", "Android")
-                    .put("osVersion", "12L")
-                    .put("androidSdkVersion", 32)
-                    .put("userAgent", ANDROID_VR_UA)),
-                Triple("1", WEB_UA, client("WEB", webClient(VIDEO_ORIGIN).version)),
-            )
-        }
+        var config = currentStreamConfig()
         var chosen: JSONObject? = null
         var chosenUa = AUDIO_UA
         var fallback: JSONObject? = null
         var fallbackUa = AUDIO_UA
         var lastReason: String? = null
-        // Second pass without visitor data (a flagged visitor session can get
-        // every client bot-checked) and with a US region, in case the track
-        // is region-limited for the device locale.
-        val passes = listOf(attempts(visitor, null), attempts("", "US").take(2))
-        outer@ for (pass in passes) {
-            for ((clientId, ua, client) in pass) {
-                val origin = if (clientId == "67") MUSIC_ORIGIN else VIDEO_ORIGIN
-                val candidate = runCatching {
-                    call(origin, "player", clientId, client, ua, JSONObject().put("videoId", id))
-                }.getOrNull() ?: continue
-                val status = candidate.optJSONObject("playabilityStatus")
-                if (status?.optString("status") != "OK") {
-                    lastReason = status?.optString("reason")?.takeIf(String::isNotBlank) ?: lastReason
-                    continue
+        // If the whole ladder fails, force one config refetch and retry: a
+        // server-side ladder fix then reaches this device immediately instead
+        // of after the cache TTL.
+        for (round in 0..1) {
+            if (round == 1) {
+                if (chosen != null || fallback != null) break
+                config = currentStreamConfig(forceRefresh = true)
+            }
+            fun attempts(visitorData: String, regionOverride: String?): List<Triple<StreamClient, String, JSONObject>> =
+                config.clients.map { spec ->
+                    val version = if (spec.version == "web") {
+                        webClient(if (spec.musicOrigin) MUSIC_ORIGIN else VIDEO_ORIGIN).version
+                    } else spec.version
+                    val client = baseClient(spec.name, version, visitorData)
+                    regionOverride?.let { client.put("gl", it) }
+                    spec.fields.forEach { (key, value) -> client.put(key, value) }
+                    if (spec.userAgentField) client.put("userAgent", spec.userAgent)
+                    Triple(spec, spec.userAgent, client)
                 }
-                val audioUri = pickAudio(candidate)
-                if (audioUri == null) continue
-                if (fallback == null) {
-                    fallback = candidate
-                    fallbackUa = ua
-                }
-                if (probeStream(audioUri, ua)) {
-                    chosen = candidate
-                    chosenUa = ua
-                    break@outer
+            // Second pass without visitor data (a flagged visitor session can
+            // get every client bot-checked) and with the configured region,
+            // in case the track is region-limited for the device locale.
+            val passes = buildList {
+                add(attempts(visitor, null))
+                if (config.secondPass && config.secondPassClients > 0) {
+                    add(attempts("", config.secondPassRegion).take(config.secondPassClients))
                 }
             }
-            if (chosen != null) break
+            outer@ for (pass in passes) {
+                for ((spec, ua, client) in pass) {
+                    val origin = if (spec.musicOrigin) MUSIC_ORIGIN else VIDEO_ORIGIN
+                    val candidate = runCatching {
+                        call(origin, "player", spec.numericId, client, ua,
+                            JSONObject().put("videoId", id), spec.consentCookie)
+                    }.getOrNull() ?: continue
+                    val status = candidate.optJSONObject("playabilityStatus")
+                    if (status?.optString("status") != "OK") {
+                        lastReason = status?.optString("reason")?.takeIf(String::isNotBlank) ?: lastReason
+                        continue
+                    }
+                    val audioUri = pickAudio(candidate)
+                    if (audioUri == null) continue
+                    if (fallback == null) {
+                        fallback = candidate
+                        fallbackUa = ua
+                    }
+                    if (!config.probeStreams || probeStream(audioUri, ua)) {
+                        chosen = candidate
+                        chosenUa = ua
+                        break@outer
+                    }
+                }
+                if (chosen != null) break
+            }
+            if (chosen != null || fallback != null) break
         }
         val response = chosen ?: fallback
             ?: throw IOException(lastReason ?: "YouTube is unable to play this video.")
@@ -400,6 +429,7 @@ internal class MusicCatalog {
         client: JSONObject,
         userAgent: String,
         body: JSONObject,
+        consentCookie: Boolean = true,
     ): JSONObject {
         val context = JSONObject().put("client", client)
         val request = Request.Builder()
@@ -412,7 +442,7 @@ internal class MusicCatalog {
             .post(body.put("context", context).toString().toRequestBody(JSON))
         val visitor = client.optString("visitorData")
         if (visitor.isNotBlank()) request.header("X-Goog-Visitor-Id", visitor)
-        if (numericClient != "101" && numericClient != "92") request.header("Cookie", CONSENT)
+        if (consentCookie) request.header("Cookie", CONSENT)
         return try {
             JSONObject(execute(request.build()))
         } catch (error: org.json.JSONException) {
@@ -457,7 +487,7 @@ internal class MusicCatalog {
         const val ANDROID_VR_UA = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
         const val IOS_PRODUCER_UA = "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
         const val AUDIO_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
-        private const val WEB_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
+        const val WEB_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
         private const val MUSIC_ORIGIN = "https://music.youtube.com"
         private const val VIDEO_ORIGIN = "https://www.youtube.com"
         private const val CONSENT = "SOCS=CAISAiAD"

@@ -1,0 +1,104 @@
+{
+  "_comment": "Remote stream-client ladder for Rhythmos. Edit this file to fix 'track unavailable' when YouTube retires/gates a client: installed apps fetch it within 6 hours (immediately after a total ladder failure), no APK update needed. Clients are tried in order; version 'web' means the live scraped web client version. Invalid entries are ignored and an empty/invalid ladder falls back to the built-in defaults.",
+  "clients": [
+    {
+      "consentCookie": false,
+      "fields": {
+        "deviceMake": "Apple",
+        "deviceModel": "RealityDevice17,1",
+        "osName": "visionOS",
+        "osVersion": "26.5.23O471"
+      },
+      "id": "101",
+      "name": "VISIONOS",
+      "origin": "video",
+      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+      "userAgentField": true,
+      "version": "1.02"
+    },
+    {
+      "consentCookie": false,
+      "fields": {
+        "deviceMake": "Apple",
+        "deviceModel": "iPhone16,2",
+        "osName": "iPhone",
+        "osVersion": "18.3.2.22D82"
+      },
+      "id": "92",
+      "name": "IOS_PRODUCER",
+      "origin": "video",
+      "userAgent": "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+      "userAgentField": true,
+      "version": "0.147.945"
+    },
+    {
+      "consentCookie": true,
+      "fields": {},
+      "id": "67",
+      "name": "WEB_REMIX",
+      "origin": "music",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36",
+      "userAgentField": false,
+      "version": "web"
+    },
+    {
+      "consentCookie": true,
+      "fields": {},
+      "id": "7",
+      "name": "TVHTML5",
+      "origin": "video",
+      "userAgent": "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebkit/538.1 (KHTML, like Gecko) SamsungBrowser/1.1 TV Safari/538.1",
+      "userAgentField": true,
+      "version": "7.20250101.10.00"
+    },
+    {
+      "consentCookie": true,
+      "fields": {
+        "androidSdkVersion": 34,
+        "deviceMake": "Google",
+        "deviceModel": "Pixel 8",
+        "osName": "Android",
+        "osVersion": "14"
+      },
+      "id": "3",
+      "name": "ANDROID",
+      "origin": "video",
+      "userAgent": "com.google.android.youtube/20.10.38 (Linux; U; Android 14; Pixel 8 Build/AP2A.240905.003) gzip",
+      "userAgentField": true,
+      "version": "20.10.38"
+    },
+    {
+      "consentCookie": true,
+      "fields": {
+        "androidSdkVersion": 32,
+        "deviceMake": "Oculus",
+        "deviceModel": "Quest 3",
+        "osName": "Android",
+        "osVersion": "12L"
+      },
+      "id": "28",
+      "name": "ANDROID_VR",
+      "origin": "video",
+      "userAgent": "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+      "userAgentField": true,
+      "version": "1.65.10"
+    },
+    {
+      "consentCookie": true,
+      "fields": {},
+      "id": "1",
+      "name": "WEB",
+      "origin": "video",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36",
+      "userAgentField": false,
+      "version": "web"
+    }
+  ],
+  "errorRetries": 3,
+  "probeStreams": true,
+  "schemaVersion": 1,
+  "secondPass": true,
+  "secondPassClients": 2,
+  "secondPassRegion": "US",
+  "updatedAt": "2026-12-21"
+}
