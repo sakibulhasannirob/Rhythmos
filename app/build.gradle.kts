@@ -63,3 +63,5 @@ dependencies {
     // zemer-cipher logs through Timber (compileOnly there, needed at runtime).
     implementation("com.jakewharton.timber:timber:5.0.1")
 }
+
+// v2.5.9 resolve-timeout fix
