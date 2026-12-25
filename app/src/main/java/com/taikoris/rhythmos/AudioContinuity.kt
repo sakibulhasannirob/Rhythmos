@@ -63,6 +63,12 @@ internal class AudioContinuity(private val app: RhythmosApp, private val player:
             errorRetries = 0
         }
         val id = Track.fromItem(item)?.youtubeVideoId ?: return
+        // A resolve timeout already spent the whole budget across every
+        // client; retrying it only multiplies the spinner. Surface it.
+        val timedOut = generateSequence(error as Throwable?) { it.cause }
+            .any { it.message?.contains("timeout:") == true } ||
+            app.catalog.lastStreamReport().contains("timeout:")
+        if (timedOut) return
         if (!player.playWhenReady || errorRetries >= app.catalog.cachedStreamConfig().errorRetries) return
         errorRetries += 1
         val position = player.currentPosition.coerceAtLeast(0)
@@ -116,6 +122,21 @@ internal class AudioContinuity(private val app: RhythmosApp, private val player:
         if (streaming && state == Player.STATE_BUFFERING) {
             val now = SystemClock.elapsedRealtime()
             if (bufferingSince == 0L) bufferingSince = now
+            // Watchdog: buffering forever (capped stream, hung resolve)
+            // must resolve to a retry or a visible stop, not a spinner.
+            if (now - bufferingSince > 45_000 && player.playWhenReady) {
+                bufferingSince = now
+                val id = track.youtubeVideoId
+                if (id != null && errorRetries < app.catalog.cachedStreamConfig().errorRetries) {
+                    errorRetries += 1
+                    app.catalog.forgetStream(id)
+                    player.seekTo(player.currentMediaItemIndex, position)
+                    player.prepare()
+                    player.play()
+                } else {
+                    player.pause()
+                }
+            }
             val patience = if (position > 500) 2_500 else 4_500
             if (app.streamingSettings.allowsLowerAudio && now - bufferingSince >= patience && connectivity?.activeNetwork != null &&
                 !item.isLowAudio() && app.catalog.hasLowerAudio(track.id)

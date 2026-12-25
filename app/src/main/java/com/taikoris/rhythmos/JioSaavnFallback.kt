@@ -25,7 +25,7 @@ internal object JioSaavnFallback {
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
 
     private val http = OkHttpClient.Builder()
-        .callTimeout(java.time.Duration.ofSeconds(12))
+        .callTimeout(java.time.Duration.ofSeconds(6))
         .build()
 
     // Words that mark a different recording of the same song. A result

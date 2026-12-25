@@ -5,6 +5,9 @@ import android.net.Uri
 import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -23,7 +26,7 @@ import org.json.JSONObject
 
 internal class MusicCatalog(private val appContext: Context? = null) {
     private val http = OkHttpClient.Builder()
-        .callTimeout(java.time.Duration.ofSeconds(16))
+        .callTimeout(java.time.Duration.ofSeconds(8))
         .build()
     private val captionsHttp by lazy { http.newBuilder().followRedirects(false).build() }
     private val webClients = ConcurrentHashMap<String, WebClient>()
@@ -41,6 +44,28 @@ internal class MusicCatalog(private val appContext: Context? = null) {
     private val excludedClients = ConcurrentHashMap<String, Pair<String, Long>>()
     @Volatile private var lastReport = ""
     fun lastStreamReport(): String = lastReport
+    /** Hard deadline for the current resolve; every pass checks it so a
+     *  hung client/PoToken mint can never spin forever. */
+    @Volatile private var resolveDeadlineMs = 0L
+    private fun remainingMs(): Long =
+        if (resolveDeadlineMs == 0L) Long.MAX_VALUE
+        else resolveDeadlineMs - System.currentTimeMillis()
+    private fun checkDeadline(stage: String) {
+        if (remainingMs() <= 0) throw IOException("timeout:$stage")
+    }
+    /** Run a blocking library call (BotGuard WebView mint, decipher) with
+     *  a hard timeout on a daemon thread; a hung WebView leaks that thread
+     *  but can no longer hang playback. */
+    private fun <T> bounded(ms: Long, block: () -> T): T? {
+        val budget = minOf(ms, remainingMs())
+        if (budget <= 0) return null
+        val future = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "rhythmos-bounded").apply { isDaemon = true }
+        }.submit<T> { block() }
+        return try { future.get(budget, TimeUnit.MILLISECONDS) }
+        catch (_: TimeoutException) { future.cancel(true); null }
+        catch (_: Exception) { null }
+    }
 
     /** Playback source per track id, for the Now Playing label. */
     private val sourceLabels = ConcurrentHashMap<String, String>()
@@ -181,6 +206,10 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         title: String? = null,
         artist: String? = null,
     ): Uri {
+        // Overall watchdog: resolve + fallback must surface play or error
+        // within the deadline, never an endless spinner.
+        resolveDeadlineMs = System.currentTimeMillis() + RESOLVE_BUDGET_MS
+        try {
         val youtube = runCatching { resolve(id) }.getOrNull()
         val audio = youtube?.let { if (lowBandwidth) it.lowAudio ?: it.audio else it.audio }
         if (audio != null) {
@@ -190,7 +219,7 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         }
         // Every YouTube client refused (or offered no audio): last resort
         // is JioSaavn, strict title+artist match only, labelled in the UI.
-        if (!title.isNullOrBlank() && !artist.isNullOrBlank()) {
+        if (!title.isNullOrBlank() && !artist.isNullOrBlank() && remainingMs() > 3_000) {
             JioSaavnFallback.resolve(title, artist, lowBandwidth)?.let { uri ->
                 sourceLabels[id] = JioSaavnFallback.SOURCE_LABEL
                 sourceUserAgents[id] = JioSaavnFallback.USER_AGENT
@@ -199,7 +228,13 @@ internal class MusicCatalog(private val appContext: Context? = null) {
             }
             lastReport = (lastReport + " JioSaavn:nomatch").trim()
         }
+        if (remainingMs() <= 0) {
+            lastReport = (lastReport + " timeout:resolve").trim()
+        }
         throw IOException("YouTube did not offer an audio stream.")
+        } finally {
+            resolveDeadlineMs = 0L
+        }
     }
 
     fun hasLowerAudio(id: String): Boolean = streams[id]?.lowAudio != null
@@ -241,9 +276,10 @@ internal class MusicCatalog(private val appContext: Context? = null) {
     private fun resolve(id: String): Streams {
         if (!VideoId.matches(id)) throw IOException("Invalid video ID.")
         val now = System.currentTimeMillis()
-        val result = streams.compute(id) { _, saved ->
-            saved?.takeIf { it.expiresAt > now } ?: readStreams(id, now)
-        } ?: throw IOException("YouTube did not offer a stream.")
+        // No ConcurrentHashMap.compute: it locks the bin for the whole
+        // network resolve and can stall unrelated lookups behind a hang.
+        val result = streams[id]?.takeIf { it.expiresAt > now }
+            ?: readStreams(id, now).also { streams[id] = it }
         if (streams.size > 128) streams.entries.removeIf { it.value.expiresAt <= now }
         return result
     }
@@ -307,6 +343,7 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         // server-side ladder fix then reaches this device immediately instead
         // of after the cache TTL.
         for (round in 0..1) {
+            if (remainingMs() <= 2_000) { report.append("timeout:ladder "); break }
             if (round == 1) {
                 // A probe-failed fallback is not success: its URL already
                 // refused a range request, so returning it surfaces as
@@ -342,6 +379,7 @@ internal class MusicCatalog(private val appContext: Context? = null) {
             outer@ while (passIndex < passes.size) {
                 val pass = passes[passIndex++]
                 for ((spec, ua, client) in pass) {
+                    if (remainingMs() <= 2_000) { report.append("timeout:ladder "); break }
                     val origin = if (spec.musicOrigin) MUSIC_ORIGIN else VIDEO_ORIGIN
                     val candidate = runCatching {
                         call(origin, "player", spec.numericId, client, ua,
@@ -401,7 +439,7 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         // probe past the 1 MiB cap like every other client. This is the
         // route Metrolist/zemer-app use; it runs before the account pass and
         // the JioSaavn fallback.
-        if (chosen == null) {
+        if (chosen == null && remainingMs() > 4_000) {
             val pot = runCatching { webRemixPoTokenPass(id, visitor, config) }.getOrNull()
             if (pot != null) {
                 report.append("WEB_REMIX(pot):").append(pot.second).append(' ')
@@ -489,12 +527,14 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         appContext?.let { runCatching { ZemerCipher.initialize(it) } }
         val web = webClient(MUSIC_ORIGIN)
         val sessionId = visitor.ifBlank { web.visitor }
-        val tokens = runCatching {
+        // BotGuard minting runs a WebView and can hang indefinitely on
+        // some devices; bound it hard.
+        val tokens = bounded(10_000) {
             PoTokenGenerator().getWebClientPoToken(id, sessionId)
-        }.getOrNull() ?: return null to "nomint"
-        val sts = runCatching {
+        } ?: return null to "nomint"
+        val sts = bounded(5_000) {
             runBlocking { CipherDeobfuscator.signatureTimestamp() }
-        }.getOrNull()
+        }
         val body = JSONObject().put("videoId", id)
             .put(
                 "playbackContext",
@@ -520,7 +560,7 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         if (config.probeStreams && !probeStream(picked.first, WEB_UA, picked.second)) {
             // A deciphered URL the CDN still refuses may mean a rotated
             // player config; let the library self-heal for the next try.
-            runCatching { runBlocking { CipherDeobfuscator.onStreamRejected() } }
+            bounded(3_000) { runBlocking { CipherDeobfuscator.onStreamRejected() } }
             return null to "probe403"
         }
         return candidate to "OK"
@@ -535,17 +575,23 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         )
         for (array in arrays) {
             for (format in array.objects()) {
+                // Only formats playback can use; deciphering every video
+                // format was dozens of unbounded WebView round-trips.
+                val mime = format.optString("mimeType")
+                if (!mime.startsWith("audio/") && format.optInt("itag") !in 17..22 &&
+                    format.optInt("itag") != 18) continue
+                if (remainingMs() <= 2_000) return
                 val cipher = format.optString("signatureCipher")
                 var url = format.optString("url")
                 if (url.isBlank() && cipher.isNotBlank()) {
-                    url = runCatching {
+                    url = bounded(4_000) {
                         runBlocking { CipherDeobfuscator.deobfuscateStreamUrl(cipher, videoId) }
-                    }.getOrNull().orEmpty()
+                    }.orEmpty()
                 }
                 if (url.isBlank()) continue
-                url = runCatching {
+                url = bounded(4_000) {
                     runBlocking { CipherDeobfuscator.transformNParamInUrl(url) }
-                }.getOrDefault(url)
+                } ?: url
                 if (streamingPoToken.isNotBlank() && "pot=" !in url) {
                     url += (if ("?" in url) "&" else "?") +
                         "pot=" + Uri.encode(streamingPoToken)
@@ -593,7 +639,8 @@ internal class MusicCatalog(private val appContext: Context? = null) {
                 .header("Range", "bytes=$offset-${offset + 1023}")
                 .build()
             return runCatching {
-                http.newCall(request).execute().use { it.code in 200..299 }
+                http.newBuilder().callTimeout(java.time.Duration.ofSeconds(4)).build()
+                    .newCall(request).execute().use { it.code in 200..299 }
             }.getOrDefault(false)
         }
         if (!range(0)) return false
@@ -689,9 +736,14 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         }
     }
 
-    private fun execute(request: Request): String = http.newCall(request).execute().use {
+    private fun execute(request: Request): String {
+        val budget = remainingMs()
+        val client = if (budget == Long.MAX_VALUE) http else http.newBuilder()
+            .callTimeout(java.time.Duration.ofMillis(budget.coerceIn(1_000, 8_000))).build()
+        return client.newCall(request).execute().use {
         if (!it.isSuccessful) throw IOException("YouTube responded with HTTP ${it.code}.")
         it.body?.string() ?: throw IOException("YouTube returned an empty response.")
+        }
     }
 
     private fun baseClient(name: String, version: String, visitor: String) = JSONObject()
@@ -722,6 +774,8 @@ internal class MusicCatalog(private val appContext: Context? = null) {
     )
 
     companion object {
+        /** Whole resolve (ladder + PoToken + account + JioSaavn) budget. */
+        const val RESOLVE_BUDGET_MS = 35_000L
         const val TV_UA = "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebkit/538.1 (KHTML, like Gecko) SamsungBrowser/1.1 TV Safari/538.1"
         const val ANDROID_UA = "com.google.android.youtube/20.10.38 (Linux; U; Android 14; Pixel 8 Build/AP2A.240905.003) gzip"
         const val ANDROID_VR_UA = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
