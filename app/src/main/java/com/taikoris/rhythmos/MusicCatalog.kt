@@ -549,7 +549,7 @@ internal class MusicCatalog(private val appContext: Context? = null) {
                     chosen = pot.first
                     chosenUa = WEB_UA
                     chosenKey = "WEB_REMIX/pot"
-                    chosenFormat = pickAudioFormat(pot.first)
+                    chosenFormat = pot.first?.let(::pickAudioFormat)
                 }
             } else {
                 report("WEB_REMIX(pot):error")
