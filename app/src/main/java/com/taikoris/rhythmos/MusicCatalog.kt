@@ -752,7 +752,7 @@ internal class MusicCatalog(private val appContext: Context? = null) {
             }
             .sortedWith(compareByDescending<Pair<AudioFormat, Boolean>> { it.first.bitrateKbps }
                 .thenByDescending { it.second })
-            .map { it.first }
+            .map { it.first }.toList()
         if (adaptive.isNotEmpty()) return adaptive
         // SABR-only responses still carry a muxed progressive format;
         // ExoPlayer can play its audio track when nothing else exists.
@@ -765,7 +765,7 @@ internal class MusicCatalog(private val appContext: Context? = null) {
                         format.optInt("bitrate") / 1000,
                         format.optInt("itag"), format.optString("mimeType"))
                 }
-            }
+            }.toList()
     }
 
     private fun pickAudioFormat(response: JSONObject): AudioFormat? =

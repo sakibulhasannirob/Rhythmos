@@ -18,6 +18,11 @@ android {
     }
 
     val keystorePath = System.getenv("RHYTHMOS_KEYSTORE")
+    // CI must never publish a debug-signed APK: a missing signing secret
+    // would silently produce an update no installed copy can accept.
+    if (System.getenv("CI") == "true" && keystorePath.isNullOrBlank()) {
+        throw GradleException("RHYTHMOS_KEYSTORE secret missing; refusing debug-signed CI build")
+    }
     if (!keystorePath.isNullOrBlank()) {
         signingConfigs {
             create("release") {
