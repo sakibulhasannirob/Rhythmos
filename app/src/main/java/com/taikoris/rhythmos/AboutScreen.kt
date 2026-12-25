@@ -317,6 +317,7 @@ internal fun ThirdPartyCreditsScreen(close: () -> Unit, modifier: Modifier) {
 private enum class ThirdPartyLicense(val title: String, val type: String, val fileName: String) {
     InstrumentSans("Instrument Sans license", "SIL Open Font License 1.1", "Instrument-Sans-OFL.txt"),
     ShazamIO("ShazamIO license", "MIT License", "ShazamIO-MIT.txt"),
+    ZemerCipher("zemer-cipher license", "GNU GPL v3.0", "zemer-cipher-GPL-3.0.txt"),
 }
 
 private data class CreditLink(val name: String, val contribution: String, val url: String)
@@ -329,6 +330,7 @@ private val libraryCredits = listOf(
     CreditLink("OkHttp", "Network requests", "https://square.github.io/okhttp/"),
     CreditLink("Instrument Sans", "Typeface by the Instrument Sans Project Authors", "https://github.com/Instrument/instrument-sans"),
     CreditLink("ShazamIO and shazamio-core", "Audio fingerprint format and recognition client reference", "https://github.com/shazamio/ShazamIO"),
+    CreditLink("zemer-cipher by ZemerTeam", "YouTube cipher deciphering and PoToken generation (GPL-3.0)", "https://github.com/ZemerTeam/zemer-cipher"),
 )
 
 private val serviceCredits = listOf(

@@ -41,9 +41,16 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import com.zemer.cipher.ZemerCipher
 import okhttp3.OkHttpClient
 
 class RhythmosApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        // Signature/n deciphering + BotGuard PoToken for the WEB_REMIX pass.
+        runCatching { ZemerCipher.initialize(this) }
+    }
+
     internal val catalog = MusicCatalog(this)
     internal val sleepTimer by lazy { PlaybackSleepTimer() }
     internal val streamingSettings by lazy { StreamingSettings(this) }

@@ -64,3 +64,7 @@ Increase `versionCode`, publish a stable GitHub release with a matching `vX.Y.Z`
 - **Sakibul Hasan Nirob (Heisenberg)** contributed the original idea.
 
 Rhythmos uses Jetpack Media3 for playback and downloads. The music catalog depends on what YouTube serves to guest clients in your region. The app credits ytm-rs and Brave Shields as design references and includes the Instrument Sans and ShazamIO license notices. [Jetpack Media3](https://developer.android.com/media/media3) · [ytm-rs](https://github.com/grapedjuice/ytm-rs) · [Brave Shields](https://github.com/brave/adblock-rust) · [License notices](licenses)
+
+## License
+
+This fork is distributed under the **GNU General Public License v3.0** (see [LICENSE](LICENSE)), because it bundles [zemer-cipher](https://github.com/ZemerTeam/zemer-cipher) by ZemerTeam (GPL-3.0, pinned commit `792714e`) for YouTube signature/n deciphering and BotGuard PoToken generation. Its license text is in [licenses/zemer-cipher-GPL-3.0.txt](licenses/zemer-cipher-GPL-3.0.txt). Existing credits above (TAIKORIS, FarhanZihadi as lead developer, Sakibul Hasan Nirob for the original idea) remain unchanged.

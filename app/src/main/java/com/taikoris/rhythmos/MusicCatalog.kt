@@ -9,7 +9,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import com.zemer.cipher.CipherDeobfuscator
+import com.zemer.cipher.ZemerCipher
+import com.zemer.cipher.potoken.PoTokenGenerator
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -390,6 +394,26 @@ internal class MusicCatalog(private val appContext: Context? = null) {
             }
             if (chosen != null) break
         }
+        // WEB_REMIX + PoToken pass: when the anonymous ladder produced no
+        // probe-passing stream, mint BotGuard tokens (visitor-bound for the
+        // player request, video-bound for the media URL), ask WEB_REMIX with
+        // signatureTimestamp, decipher signatureCipher/n on the formats and
+        // probe past the 1 MiB cap like every other client. This is the
+        // route Metrolist/zemer-app use; it runs before the account pass and
+        // the JioSaavn fallback.
+        if (chosen == null) {
+            val pot = runCatching { webRemixPoTokenPass(id, visitor, config) }.getOrNull()
+            if (pot != null) {
+                report.append("WEB_REMIX(pot):").append(pot.second).append(' ')
+                if (pot.first != null) {
+                    chosen = pot.first
+                    chosenUa = WEB_UA
+                    chosenKey = "WEB_REMIX/pot"
+                }
+            } else {
+                report.append("WEB_REMIX(pot):error ")
+            }
+        }
         // Optional account pass: only when every anonymous client was
         // refused. A signed-in WEB_REMIX request clears LOGIN_REQUIRED /
         // age gates for some tracks; it does not lift PO-token caps.
@@ -450,6 +474,85 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         return Streams(track, audio, lowAudio, videos, captions,
             minOf(expiry?.minus(60_000) ?: Long.MAX_VALUE, now + 1_200_000), userAgent,
             chosenKey ?: fallbackKey)
+    }
+
+    /**
+     * One WEB_REMIX attempt with BotGuard PoToken + cipher deciphering.
+     * Returns the (possibly null) player response paired with a short
+     * diagnostic token: OK, nomint, a playability status, noaudio, probe403.
+     */
+    private fun webRemixPoTokenPass(
+        id: String,
+        visitor: String,
+        config: StreamConfig,
+    ): Pair<JSONObject?, String> {
+        appContext?.let { runCatching { ZemerCipher.initialize(it) } }
+        val web = webClient(MUSIC_ORIGIN)
+        val sessionId = visitor.ifBlank { web.visitor }
+        val tokens = runCatching {
+            PoTokenGenerator().getWebClientPoToken(id, sessionId)
+        }.getOrNull() ?: return null to "nomint"
+        val sts = runCatching {
+            runBlocking { CipherDeobfuscator.signatureTimestamp() }
+        }.getOrNull()
+        val body = JSONObject().put("videoId", id)
+            .put(
+                "playbackContext",
+                JSONObject().put(
+                    "contentPlaybackContext",
+                    JSONObject().apply { sts?.let { put("signatureTimestamp", it) } },
+                ),
+            )
+            .put(
+                "serviceIntegrityDimensions",
+                JSONObject().put("poToken", tokens.playerRequestPoToken),
+            )
+        val client = baseClient("WEB_REMIX", web.version, sessionId)
+        val candidate = runCatching {
+            call(MUSIC_ORIGIN, "player", "67", client, WEB_UA, body, consentCookie = false)
+        }.getOrNull() ?: return null to "error"
+        candidate.optJSONObject("responseContext")?.optString("visitorData")
+            ?.takeIf { it.length > 40 }?.let { playerVisitor = it }
+        val status = candidate.optJSONObject("playabilityStatus")?.optString("status")
+        if (status != "OK") return null to (status ?: "?")
+        decipherFormats(candidate, id, tokens.streamingDataPoToken)
+        val picked = pickAudioFormat(candidate) ?: return null to "noaudio"
+        if (config.probeStreams && !probeStream(picked.first, WEB_UA, picked.second)) {
+            // A deciphered URL the CDN still refuses may mean a rotated
+            // player config; let the library self-heal for the next try.
+            runCatching { runBlocking { CipherDeobfuscator.onStreamRejected() } }
+            return null to "probe403"
+        }
+        return candidate to "OK"
+    }
+
+    /** Decipher signatureCipher formats in place, transform n, attach pot. */
+    private fun decipherFormats(response: JSONObject, videoId: String, streamingPoToken: String) {
+        val streaming = response.path("streamingData") ?: return
+        val arrays = listOfNotNull(
+            streaming.optJSONArray("adaptiveFormats"),
+            streaming.optJSONArray("formats"),
+        )
+        for (array in arrays) {
+            for (format in array.objects()) {
+                val cipher = format.optString("signatureCipher")
+                var url = format.optString("url")
+                if (url.isBlank() && cipher.isNotBlank()) {
+                    url = runCatching {
+                        runBlocking { CipherDeobfuscator.deobfuscateStreamUrl(cipher, videoId) }
+                    }.getOrNull().orEmpty()
+                }
+                if (url.isBlank()) continue
+                url = runCatching {
+                    runBlocking { CipherDeobfuscator.transformNParamInUrl(url) }
+                }.getOrDefault(url)
+                if (streamingPoToken.isNotBlank() && "pot=" !in url) {
+                    url += (if ("?" in url) "&" else "?") +
+                        "pot=" + Uri.encode(streamingPoToken)
+                }
+                format.put("url", url)
+            }
+        }
     }
 
     private fun pickAudio(response: JSONObject): Uri? = pickAudioFormat(response)?.first

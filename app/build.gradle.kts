@@ -13,8 +13,8 @@ android {
         applicationId = "com.taikoris.rhythmos"
         minSdk = 26
         targetSdk = 36
-        versionCode = 33
-        versionName = "2.5.7"
+        versionCode = 34
+        versionName = "2.5.8"
     }
 
     val keystorePath = System.getenv("RHYTHMOS_KEYSTORE")
@@ -58,4 +58,8 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.9.4")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
+    // YouTube signature/n deciphering + BotGuard PoToken (GPL-3.0, pinned).
+    implementation("com.github.ZemerTeam:zemer-cipher:792714e")
+    // zemer-cipher logs through Timber (compileOnly there, needed at runtime).
+    implementation("com.jakewharton.timber:timber:5.0.1")
 }
