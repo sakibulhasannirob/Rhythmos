@@ -223,7 +223,11 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         val youtube = runCatching { resolve(id) }.getOrNull()
         val audio = youtube?.let { if (lowBandwidth) it.lowAudio ?: it.audio else it.audio }
         if (audio != null) {
-            sourceLabels.remove(id)
+            // Subtle quality label in Now Playing (e.g. "137 kbps Opus"),
+            // so a low-bitrate fallback is visible instead of mysterious.
+            val label = if (lowBandwidth && youtube.lowAudio != null) youtube.lowAudioLabel
+                else youtube.audioLabel
+            if (label != null) sourceLabels[id] = label else sourceLabels.remove(id)
             sourceUserAgents[id] = youtube.userAgent
             return audio
         }
@@ -244,7 +248,7 @@ internal class MusicCatalog(private val appContext: Context? = null) {
                 ladderDeadlineMs = 0L
             }
             if (yt != null) {
-                sourceLabels[id] = "YouTube"
+                sourceLabels[id] = yt.third
                 sourceUserAgents[id] = yt.second
                 lastReport = dedupeReport(lastReport + " YouTube:OK")
                 return yt.first
@@ -253,8 +257,8 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         }
         // Last resort is JioSaavn, strict title+artist match only.
         if (!title.isNullOrBlank() && !artist.isNullOrBlank() && remainingMs() > 1_500) {
-            JioSaavnFallback.resolve(title, artist, lowBandwidth)?.let { uri ->
-                sourceLabels[id] = JioSaavnFallback.SOURCE_LABEL
+            JioSaavnFallback.resolve(title, artist, lowBandwidth)?.let { (uri, kbps) ->
+                sourceLabels[id] = "${JioSaavnFallback.SOURCE_LABEL} · $kbps kbps"
                 sourceUserAgents[id] = JioSaavnFallback.USER_AGENT
                 lastReport = dedupeReport(lastReport + " JioSaavn:OK")
                 return uri
@@ -275,7 +279,7 @@ internal class MusicCatalog(private val appContext: Context? = null) {
      *  best official-looking upload's audio. Returns uri + user agent. */
     private fun youTubeFallback(
         originalId: String, title: String, artist: String, lowBandwidth: Boolean,
-    ): Pair<Uri, String>? {
+    ): Triple<Uri, String, String>? {
         val cleanTitle = title.replace(Regex("\\s*[\\(\\[][^\\)\\]]*[\\)\\]]"), "").trim()
         val cleanArtist = artist.replace(Regex("\\s*-\\s*Topic$"), "")
             .replace(Regex("VEVO$"), "").trim()
@@ -303,15 +307,32 @@ internal class MusicCatalog(private val appContext: Context? = null) {
             .filter { it.second >= 6 }
             .sortedByDescending { it.second }
             .take(3)
-        for ((candidate, _) in candidates) {
+        // Do not take the first resolvable upload: a regular-YouTube
+        // fallback video may only offer a low-bitrate audio format while
+        // the official-audio/Topic upload offers Opus 251 / AAC 141.
+        // Evaluate the top candidates (budget permitting) and keep the
+        // highest-bitrate one; match score breaks near-ties.
+        var best: Triple<Uri, String, String>? = null
+        var bestRank = -1.0
+        for ((candidate, score) in candidates) {
             if (remainingMs() <= 6_000) break
             ladderDeadlineMs = minOf(resolveDeadlineMs - 8_000,
                 System.currentTimeMillis() + 10_000)
             val resolved = runCatching { resolve(candidate.id) }.getOrNull() ?: continue
             val audio = if (lowBandwidth) resolved.lowAudio ?: resolved.audio else resolved.audio
-            if (audio != null) return audio to resolved.userAgent
+                ?: continue
+            val kbps = if (lowBandwidth && resolved.lowAudio != null) resolved.lowBitrateKbps
+                else resolved.audioBitrateKbps
+            val rank = kbps + score * 2.0
+            if (rank > bestRank) {
+                bestRank = rank
+                val quality = resolved.audioLabel?.let { " · $it" } ?: ""
+                best = Triple(audio, resolved.userAgent, "YouTube$quality")
+            }
+            // 160+ kbps is as good as YouTube audio gets; stop hunting.
+            if (kbps >= 160) break
         }
-        return null
+        return best
     }
 
     private fun normalizeWords(value: String): Set<String> =
@@ -424,6 +445,7 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         var fallback: JSONObject? = null
         var fallbackUa = AUDIO_UA
         var chosenKey: String? = null
+        var chosenFormat: AudioFormat? = null
         var fallbackKey: String? = null
         var lastReason: String? = null
         if (ladderDeadlineMs == 0L) {
@@ -456,8 +478,8 @@ internal class MusicCatalog(private val appContext: Context? = null) {
                 lastReason = status?.optString("reason")?.takeIf(String::isNotBlank) ?: lastReason
                 return false
             }
-            val picked = pickAudioFormat(candidate)
-            if (picked == null) {
+            val formats = audioFormats(candidate)
+            if (formats.isEmpty()) {
                 report(spec.name + ":noaudio")
                 return false
             }
@@ -466,12 +488,19 @@ internal class MusicCatalog(private val appContext: Context? = null) {
                 fallbackUa = spec.userAgent
                 fallbackKey = "${spec.name}/${spec.version}"
             }
-            if (!config.probeStreams || probeStream(picked.first, spec.userAgent, picked.second)) {
-                report(spec.name + ":OK")
-                chosen = candidate
-                chosenUa = spec.userAgent
-                chosenKey = "${spec.name}/${spec.version}"
-                return true
+            // Highest bitrate first; if that format is gated (probe403),
+            // try this client's next format instead of rejecting the
+            // whole client and falling to a worse source.
+            for (format in formats.take(4)) {
+                if (!config.probeStreams ||
+                    probeStream(format.uri, spec.userAgent, format.contentLength)) {
+                    report(spec.name + ":OK")
+                    chosen = candidate
+                    chosenUa = spec.userAgent
+                    chosenKey = "${spec.name}/${spec.version}"
+                    chosenFormat = format
+                    return true
+                }
             }
             report(spec.name + ":probe403")
             return false
@@ -520,6 +549,7 @@ internal class MusicCatalog(private val appContext: Context? = null) {
                     chosen = pot.first
                     chosenUa = WEB_UA
                     chosenKey = "WEB_REMIX/pot"
+                    chosenFormat = pickAudioFormat(pot.first)
                 }
             } else {
                 report("WEB_REMIX(pot):error")
@@ -544,12 +574,13 @@ internal class MusicCatalog(private val appContext: Context? = null) {
                     it.optJSONObject("playabilityStatus")?.optString("status") == "OK"
                 }?.let(::pickAudioFormat)
                 if (candidate != null && picked != null &&
-                    (!config.probeStreams || probeStream(picked.first, WEB_UA, picked.second))
+                    (!config.probeStreams || probeStream(picked.uri, WEB_UA, picked.contentLength))
                 ) {
                     report("WEB_REMIX(account):OK")
                     chosen = candidate
                     chosenUa = WEB_UA
                     chosenKey = "WEB_REMIX/account"
+                    chosenFormat = picked
                 } else {
                     report("WEB_REMIX(account):" +
                         (candidate?.optJSONObject("playabilityStatus")
@@ -569,8 +600,14 @@ internal class MusicCatalog(private val appContext: Context? = null) {
             formats.filter { it.optInt("itag") == itag }.mapNotNull { format ->
                 format.mediaUri()?.let { it to (format.path("audioTrack")?.optBoolean("audioIsDefault") == true) }
             }.maxByOrNull { if (it.second) 1 else 0 }?.first
-        val audio = pickAudio(response)
-        val lowAudio = (audio(139) ?: audio(249) ?: audio(250))?.takeIf { it != audio }
+        val bestFormat = chosenFormat ?: pickAudioFormat(response)
+        val audio = bestFormat?.uri
+        // Low mode: best format at or under ~80 kbps (Opus 250 ~70k),
+        // not the 48k AAC 139 that made quality fall off a cliff.
+        val lowFormat = audioFormats(response)
+            .filter { it.bitrateKbps in 1..85 && it.uri != audio }
+            .maxByOrNull { it.bitrateKbps }
+        val lowAudio = lowFormat?.uri
         val videos = formats.asSequence().filter {
             val mime = it.optString("mimeType")
             mime.startsWith("video/mp4") && mime.contains("avc1") && it.optInt("height") in 1..720
@@ -589,7 +626,8 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         }.minOrNull()
         return Streams(track, audio, lowAudio, videos, captions,
             minOf(expiry?.minus(60_000) ?: Long.MAX_VALUE, now + 1_200_000), userAgent,
-            chosenKey)
+            chosenKey, bestFormat?.bitrateKbps ?: 0, bestFormat?.label,
+            lowFormat?.bitrateKbps ?: 0, lowFormat?.label)
     }
 
     /**
@@ -635,7 +673,7 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         if (status != "OK") return null to (status ?: "?")
         decipherFormats(candidate, id, tokens.streamingDataPoToken)
         val picked = pickAudioFormat(candidate) ?: return null to "noaudio"
-        if (config.probeStreams && !probeStream(picked.first, WEB_UA, picked.second)) {
+        if (config.probeStreams && !probeStream(picked.uri, WEB_UA, picked.contentLength)) {
             // A deciphered URL the CDN still refuses may mean a rotated
             // player config; let the library self-heal for the next try.
             bounded(3_000) { runBlocking { CipherDeobfuscator.onStreamRejected() } }
@@ -679,29 +717,59 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         }
     }
 
-    private fun pickAudio(response: JSONObject): Uri? = pickAudioFormat(response)?.first
-
-    /** Best direct audio URL + content length, muxed formats included. */
-    private fun pickAudioFormat(response: JSONObject): Pair<Uri, Long>? {
-        val streaming = response.path("streamingData") ?: return null
-        val adaptive = streaming.optJSONArray("adaptiveFormats").objects().toList()
-        fun audio(itag: Int): Pair<Uri, Long>? =
-            adaptive.filter { it.optInt("itag") == itag }.mapNotNull { format ->
-                format.mediaUri()?.let {
-                    Triple(it, format.optString("contentLength").toLongOrNull() ?: 0L,
-                        format.path("audioTrack")?.optBoolean("audioIsDefault") == true)
-                }
-            }.maxByOrNull { if (it.third) 1 else 0 }?.let { it.first to it.second }
-        return audio(141) ?: audio(140) ?: audio(251) ?: audio(139) ?: audio(250) ?: audio(249)
-            ?: adaptive.filter { it.optString("mimeType").startsWith("audio/") }
-                .sortedByDescending { it.optInt("bitrate") }
-                .firstNotNullOfOrNull { f -> f.mediaUri()?.let { it to (f.optString("contentLength").toLongOrNull() ?: 0L) } }
-            // SABR-only responses still carry a muxed progressive format;
-            // ExoPlayer can play its audio track when nothing else exists.
-            ?: streaming.optJSONArray("formats").objects()
-                .sortedByDescending { it.optInt("bitrate") }
-                .firstNotNullOfOrNull { f -> f.mediaUri()?.let { it to (f.optString("contentLength").toLongOrNull() ?: 0L) } }
+    private data class AudioFormat(
+        val uri: Uri, val contentLength: Long, val bitrateKbps: Int,
+        val itag: Int, val mimeType: String,
+    ) {
+        val label: String get() {
+            val codec = when {
+                mimeType.contains("opus") || itag in setOf(249, 250, 251) -> "Opus"
+                mimeType.startsWith("audio/mp4") -> "AAC"
+                else -> "audio"
+            }
+            return if (bitrateKbps > 0) "$bitrateKbps kbps $codec" else codec
+        }
     }
+
+    /** All direct audio formats, highest bitrate first. The old fixed
+     *  itag order (141 > 140 > 251) picked 128k AAC over higher-bitrate
+     *  Opus 251 whenever both existed — the perceived quality drop. */
+    private fun audioFormats(response: JSONObject): List<AudioFormat> {
+        val streaming = response.path("streamingData") ?: return emptyList()
+        val adaptive = streaming.optJSONArray("adaptiveFormats").objects()
+            .filter { it.optString("mimeType").startsWith("audio/") }
+            .mapNotNull { format ->
+                format.mediaUri()?.let { uri ->
+                    AudioFormat(
+                        uri,
+                        format.optString("contentLength").toLongOrNull() ?: 0L,
+                        (format.optInt("bitrate") / 1000).takeIf { it > 0 }
+                            ?: (format.optInt("averageBitrate") / 1000),
+                        format.optInt("itag"),
+                        format.optString("mimeType"),
+                    ) to (format.path("audioTrack")?.optBoolean("audioIsDefault") == true)
+                }
+            }
+            .sortedWith(compareByDescending<Pair<AudioFormat, Boolean>> { it.first.bitrateKbps }
+                .thenByDescending { it.second })
+            .map { it.first }
+        if (adaptive.isNotEmpty()) return adaptive
+        // SABR-only responses still carry a muxed progressive format;
+        // ExoPlayer can play its audio track when nothing else exists.
+        return streaming.optJSONArray("formats").objects()
+            .sortedByDescending { it.optInt("bitrate") }
+            .mapNotNull { format ->
+                format.mediaUri()?.let { uri ->
+                    AudioFormat(uri,
+                        format.optString("contentLength").toLongOrNull() ?: 0L,
+                        format.optInt("bitrate") / 1000,
+                        format.optInt("itag"), format.optString("mimeType"))
+                }
+            }
+    }
+
+    private fun pickAudioFormat(response: JSONObject): AudioFormat? =
+        audioFormats(response).firstOrNull()
 
     /**
      * A stream URL is only useful if googlevideo actually serves it — the
@@ -850,6 +918,10 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         val expiresAt: Long,
         val userAgent: String = AUDIO_UA,
         val clientKey: String? = null,
+        val audioBitrateKbps: Int = 0,
+        val audioLabel: String? = null,
+        val lowBitrateKbps: Int = 0,
+        val lowAudioLabel: String? = null,
     )
 
     companion object {

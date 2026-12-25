@@ -13,8 +13,8 @@ android {
         applicationId = "com.taikoris.rhythmos"
         minSdk = 26
         targetSdk = 36
-        versionCode = 37
-        versionName = "2.6.1"
+        versionCode = 38
+        versionName = "2.6.2"
     }
 
     val keystorePath = System.getenv("RHYTHMOS_KEYSTORE")

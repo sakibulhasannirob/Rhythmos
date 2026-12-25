@@ -12,7 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 
 internal enum class AudioQuality(val label: String, val detail: String) {
-    Standard("Standard", "Keep the best available AAC audio quality, even on a weak connection."),
+    Standard("High", "Always the highest-bitrate audio available, even on a weak connection."),
     Adaptive("Adaptive", "Switch to a lighter stream if audio stalls."),
     Saver("Data Saver", "Prefer smaller audio and video streams."),
 }
@@ -57,7 +57,7 @@ internal class StreamingSettings(context: Context) {
         if (dataSaver) return true
         if (!allowsLowerAudio) return false
         val active = connectivity?.activeNetwork ?: return false
-        return estimatedBitsPerSecond() < 360_000 ||
+        return estimatedBitsPerSecond() < 200_000 ||
             (active == slowNetwork && SystemClock.elapsedRealtime() < preferLowUntil)
     }
 
@@ -66,7 +66,7 @@ internal class StreamingSettings(context: Context) {
 
     fun rememberSlowAudio() {
         slowNetwork = connectivity?.activeNetwork
-        preferLowUntil = SystemClock.elapsedRealtime() + 60_000L
+        preferLowUntil = SystemClock.elapsedRealtime() + 30_000L
     }
 
     fun videoHeight(): Int {

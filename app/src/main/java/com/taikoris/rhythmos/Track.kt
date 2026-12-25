@@ -4,7 +4,6 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
-import androidx.media3.common.MimeTypes
 import java.util.UUID
 import org.json.JSONObject
 
@@ -52,7 +51,7 @@ internal data class Track(
         return MediaItem.Builder()
             .setMediaId(id)
             .setUri(audioUri(lowBandwidth))
-            .setMimeType(if (localUri == null && !lowBandwidth) MimeTypes.AUDIO_MP4 else null)
+            .setMimeType(null)
             .setMediaMetadata(metadata)
             .build()
     }

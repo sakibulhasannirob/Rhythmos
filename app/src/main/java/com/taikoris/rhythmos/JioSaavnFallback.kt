@@ -37,8 +37,9 @@ internal object JioSaavnFallback {
         "unplugged", "reprise", "sped up",
     )
 
-    /** Returns a playable stream URI, or null when no strict match exists. */
-    fun resolve(title: String, artist: String, lowBandwidth: Boolean = false): Uri? {
+    /** Returns a playable stream URI + kbps, or null on no strict match.
+     *  320 kbps first unless truly low-bandwidth mode is on. */
+    fun resolve(title: String, artist: String, lowBandwidth: Boolean = false): Pair<Uri, Int>? {
         val cleanTitle = cleanTitle(title)
         val cleanArtist = cleanArtist(artist)
         if (cleanTitle.isBlank() || cleanArtist.isBlank()) return null
@@ -64,7 +65,10 @@ internal object JioSaavnFallback {
                 else listOf("_320.mp4", "_160.mp4", "_96.mp4")
             for (quality in qualities) {
                 val candidate = decrypted.replace("_96.mp4", quality)
-                if (probe(candidate)) return Uri.parse(candidate)
+                if (probe(candidate)) {
+                    return Uri.parse(candidate) to
+                        quality.removePrefix("_").removeSuffix(".mp4").toInt()
+                }
             }
         }
         return null

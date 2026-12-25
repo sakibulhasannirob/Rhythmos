@@ -8,7 +8,6 @@ import android.os.Handler
 import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.HttpDataSource
@@ -137,7 +136,7 @@ internal class AudioContinuity(private val app: RhythmosApp, private val player:
                     player.pause()
                 }
             }
-            val patience = if (position > 500) 2_500 else 4_500
+            val patience = if (position > 500) 8_000 else 12_000
             if (app.streamingSettings.allowsLowerAudio && now - bufferingSince >= patience && connectivity?.activeNetwork != null &&
                 !item.isLowAudio() && app.catalog.hasLowerAudio(track.id)
             ) {
@@ -175,7 +174,7 @@ internal class AudioContinuity(private val app: RhythmosApp, private val player:
     private fun MediaItem.isLowAudio() = localConfiguration?.uri?.lastPathSegment?.endsWith(".low.m4a") == true
 
     private fun MediaItem.withAudioQuality(track: Track, low: Boolean) = buildUpon()
-        .setUri(track.audioUri(low)).setMimeType(if (low) null else MimeTypes.AUDIO_MP4).build()
+        .setUri(track.audioUri(low)).setMimeType(null).build()
 
     fun close() {
         closed = true
