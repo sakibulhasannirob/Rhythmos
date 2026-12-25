@@ -66,8 +66,8 @@ internal object JioSaavnFallback {
             for (quality in qualities) {
                 val candidate = decrypted.replace("_96.mp4", quality)
                 if (probe(candidate)) {
-                    return Uri.parse(candidate) to
-                        quality.removePrefix("_").removeSuffix(".mp4").toInt()
+                    return Pair(Uri.parse(candidate),
+                        quality.removePrefix("_").removeSuffix(".mp4").toInt())
                 }
             }
         }

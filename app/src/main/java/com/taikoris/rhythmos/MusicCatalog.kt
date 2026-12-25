@@ -319,7 +319,7 @@ internal class MusicCatalog(private val appContext: Context? = null) {
             ladderDeadlineMs = minOf(resolveDeadlineMs - 8_000,
                 System.currentTimeMillis() + 10_000)
             val resolved = runCatching { resolve(candidate.id) }.getOrNull() ?: continue
-            val audio = if (lowBandwidth) resolved.lowAudio ?: resolved.audio else resolved.audio
+            val audio = (if (lowBandwidth) resolved.lowAudio ?: resolved.audio else resolved.audio)
                 ?: continue
             val kbps = if (lowBandwidth && resolved.lowAudio != null) resolved.lowBitrateKbps
                 else resolved.audioBitrateKbps
