@@ -1,5 +1,6 @@
 package com.taikoris.rhythmos
 
+import android.content.Context
 import android.net.Uri
 import java.io.IOException
 import java.util.Locale
@@ -16,7 +17,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal class MusicCatalog {
+internal class MusicCatalog(private val appContext: Context? = null) {
     private val http = OkHttpClient.Builder()
         .callTimeout(java.time.Duration.ofSeconds(16))
         .build()
@@ -36,6 +37,11 @@ internal class MusicCatalog {
     private val excludedClients = ConcurrentHashMap<String, Pair<String, Long>>()
     @Volatile private var lastReport = ""
     fun lastStreamReport(): String = lastReport
+
+    /** Playback source per track id, for the Now Playing label. */
+    private val sourceLabels = ConcurrentHashMap<String, String>()
+    private val sourceUserAgents = ConcurrentHashMap<String, String>()
+    fun sourceLabel(id: String): String? = sourceLabels[id]
 
     suspend fun search(query: String, filter: SearchFilter, cursor: SearchCursor? = null): SearchPage =
         coroutineScope {
@@ -165,10 +171,31 @@ internal class MusicCatalog {
     }
 
     @Throws(IOException::class)
-    fun streamUri(id: String, lowBandwidth: Boolean = false): Uri {
-        val result = resolve(id)
-        return (if (lowBandwidth) result.lowAudio ?: result.audio else result.audio)
-            ?: throw IOException("YouTube did not offer an audio stream.")
+    fun streamUri(
+        id: String,
+        lowBandwidth: Boolean = false,
+        title: String? = null,
+        artist: String? = null,
+    ): Uri {
+        val youtube = runCatching { resolve(id) }.getOrNull()
+        val audio = youtube?.let { if (lowBandwidth) it.lowAudio ?: it.audio else it.audio }
+        if (audio != null) {
+            sourceLabels.remove(id)
+            sourceUserAgents[id] = youtube.userAgent
+            return audio
+        }
+        // Every YouTube client refused (or offered no audio): last resort
+        // is JioSaavn, strict title+artist match only, labelled in the UI.
+        if (!title.isNullOrBlank() && !artist.isNullOrBlank()) {
+            JioSaavnFallback.resolve(title, artist, lowBandwidth)?.let { uri ->
+                sourceLabels[id] = JioSaavnFallback.SOURCE_LABEL
+                sourceUserAgents[id] = JioSaavnFallback.USER_AGENT
+                lastReport = (lastReport + " JioSaavn:OK").trim()
+                return uri
+            }
+            lastReport = (lastReport + " JioSaavn:nomatch").trim()
+        }
+        throw IOException("YouTube did not offer an audio stream.")
     }
 
     fun hasLowerAudio(id: String): Boolean = streams[id]?.lowAudio != null
@@ -363,6 +390,36 @@ internal class MusicCatalog {
             }
             if (chosen != null) break
         }
+        // Optional account pass: only when every anonymous client was
+        // refused. A signed-in WEB_REMIX request clears LOGIN_REQUIRED /
+        // age gates for some tracks; it does not lift PO-token caps.
+        if (chosen == null && fallback == null) {
+            val cookies = appContext?.let(YouTubeLogin::cookies)
+            if (cookies != null) {
+                val web = webClient(MUSIC_ORIGIN)
+                val client = baseClient("WEB_REMIX", web.version, web.visitor)
+                val candidate = runCatching {
+                    call(MUSIC_ORIGIN, "player", "67", client, WEB_UA,
+                        JSONObject().put("videoId", id), consentCookie = false,
+                        authCookies = cookies)
+                }.getOrNull()
+                val picked = candidate?.takeIf {
+                    it.optJSONObject("playabilityStatus")?.optString("status") == "OK"
+                }?.let(::pickAudioFormat)
+                if (candidate != null && picked != null &&
+                    (!config.probeStreams || probeStream(picked.first, WEB_UA, picked.second))
+                ) {
+                    report.append("WEB_REMIX(account):OK ")
+                    chosen = candidate
+                    chosenUa = WEB_UA
+                    chosenKey = "WEB_REMIX/account"
+                } else {
+                    report.append("WEB_REMIX(account):")
+                        .append(candidate?.optJSONObject("playabilityStatus")
+                            ?.optString("status") ?: "error").append(' ')
+                }
+            }
+        }
         lastReport = report.toString().trim()
         val response = chosen ?: fallback
             ?: throw IOException(lastReason ?: "YouTube is unable to play this video.")
@@ -441,7 +498,8 @@ internal class MusicCatalog {
     }
 
     /** User agent googlevideo expects for the cached stream of [id]. */
-    fun streamUserAgent(id: String): String = streams[id]?.userAgent ?: AUDIO_UA
+    fun streamUserAgent(id: String): String =
+        sourceUserAgents[id] ?: streams[id]?.userAgent ?: AUDIO_UA
 
     private fun JSONObject.mediaUri(): Uri? = Uri.parse(optString("url")).takeIf {
         it.scheme == "https" && it.host?.endsWith(".googlevideo.com") == true
@@ -501,6 +559,7 @@ internal class MusicCatalog {
         userAgent: String,
         body: JSONObject,
         consentCookie: Boolean = true,
+        authCookies: String? = null,
     ): JSONObject {
         val context = JSONObject().put("client", client)
         val request = Request.Builder()
@@ -514,6 +573,12 @@ internal class MusicCatalog {
         val visitor = client.optString("visitorData")
         if (visitor.isNotBlank()) request.header("X-Goog-Visitor-Id", visitor)
         if (consentCookie) request.header("Cookie", CONSENT)
+        if (authCookies != null) {
+            request.header("Cookie", authCookies)
+            YouTubeLogin.authorization(authCookies, origin)
+                ?.let { request.header("Authorization", it) }
+            request.header("X-Goog-AuthUser", "0")
+        }
         return try {
             JSONObject(execute(request.build()))
         } catch (error: org.json.JSONException) {

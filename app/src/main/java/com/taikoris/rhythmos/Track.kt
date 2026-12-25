@@ -20,12 +20,20 @@ internal data class Track(
     override val catalogKey get() = "track:$id"
     val youtubeVideoId get() = id.takeIf { localUri == null && VideoId.matches(it) }
     val uri: Uri
-        get() = localUri?.let(Uri::parse) ?: Uri.parse("https://$STREAM_HOST/$id.m4a")
+        get() = localUri?.let(Uri::parse) ?: streamUri("$id.m4a")
+
+    // Title/artist ride along so the resolver can fall back to JioSaavn
+    // (strict match) when every YouTube client refuses this track.
+    private fun streamUri(file: String): Uri = Uri.parse("https://$STREAM_HOST/$file")
+        .buildUpon()
+        .appendQueryParameter("t", title)
+        .appendQueryParameter("a", artist)
+        .build()
 
     fun videoUri(height: Int) = Uri.parse("https://$STREAM_HOST/$id.$height.mp4")
 
     fun audioUri(lowBandwidth: Boolean) = if (lowBandwidth && localUri == null) {
-        Uri.parse("https://$STREAM_HOST/$id.low.m4a")
+        streamUri("$id.low.m4a")
     } else uri
 
     fun mediaItem(lowBandwidth: Boolean = false, queuePage: QueuePage? = null, autoplay: Boolean = false): MediaItem {

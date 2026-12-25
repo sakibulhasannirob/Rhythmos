@@ -44,7 +44,7 @@ import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 
 class RhythmosApp : Application() {
-    internal val catalog = MusicCatalog()
+    internal val catalog = MusicCatalog(this)
     internal val sleepTimer by lazy { PlaybackSleepTimer() }
     internal val streamingSettings by lazy { StreamingSettings(this) }
     internal val themeSettings by lazy { ThemeSettings(this) }
@@ -82,7 +82,12 @@ class RhythmosApp : Application() {
             val height = file.substringAfter('.').substringBefore('.').toIntOrNull() ?: 360
             return catalog.videoUri(id, height)
         }
-        return catalog.streamUri(id, lowBandwidth = file.endsWith(".low.m4a"))
+        return catalog.streamUri(
+            id,
+            lowBandwidth = file.endsWith(".low.m4a"),
+            title = uri.getQueryParameter("t"),
+            artist = uri.getQueryParameter("a"),
+        )
     }
     private fun upstream(network: HttpDataSource.Factory = http) = ResolvingDataSource.Factory(
         DefaultDataSource.Factory(this, network),
@@ -167,7 +172,7 @@ class RhythmosApp : Application() {
             val id = file.substringBefore('.')
             savedAudio.find(id)?.let { return@Factory spec.withUri(it) }
             if (file.endsWith(".low.m4a")) {
-                val standard = uri.toString().removeSuffix(".low.m4a") + ".m4a"
+                val standard = "https://${Track.STREAM_HOST}/$id.m4a"
                 val bytes = ContentMetadata.getContentLength(offlineCache.getContentMetadata(standard))
                 if (bytes > 0 && offlineCache.isCached(standard, 0, bytes)) return@Factory spec.withUri(Uri.parse(standard))
             }

@@ -420,6 +420,7 @@ private fun MusicApp(model: MusicViewModel) {
                             { settingsPage = SettingsPage.ThirdPartyCredits }, content,
                         )
                         SettingsPage.ThirdPartyCredits -> ThirdPartyCreditsScreen({ settingsPage = SettingsPage.About }, content)
+                        SettingsPage.YouTubeLogin -> YouTubeLoginScreen(content) { settingsPage = SettingsPage.Main }
                     }
                 }
             }

@@ -154,7 +154,8 @@ internal fun MiniPlayer(
                 Column(Modifier.weight(1f)) {
                     Text(track.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        playback.error ?: track.artist,
+                        playback.error ?: listOfNotNull(track.artist, playback.sourceLabel)
+                            .joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
                         color = if (playback.error == null) Secondary else MaterialTheme.colorScheme.error,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -312,7 +313,9 @@ private fun PlayingControls(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(track.title, style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                Text(track.artist, style = MaterialTheme.typography.bodyLarge, color = Secondary,
+                Text(
+                listOfNotNull(track.artist, playback.sourceLabel).joinToString(" · "),
+                style = MaterialTheme.typography.bodyLarge, color = Secondary,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             IconButton(onClick = { model.toggleFavorite(track) }) {

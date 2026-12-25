@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.AlertDialog
@@ -54,7 +55,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-internal enum class SettingsPage { Main, Updates, About, ThirdPartyCredits }
+internal enum class SettingsPage { Main, Updates, About, ThirdPartyCredits, YouTubeLogin }
 
 @Composable
 internal fun SettingsScreen(model: MusicViewModel, open: (SettingsPage) -> Unit, modifier: Modifier) {
@@ -71,6 +72,27 @@ internal fun SettingsScreen(model: MusicViewModel, open: (SettingsPage) -> Unit,
                 Icons.Outlined.Radio, "Autoplay related songs", "Keep listening after the last song in your queue.",
                 model.autoplay, model::updateAutoplay,
             )
+        }
+        SettingsSection("YouTube account (optional)") {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            var loggedIn by androidx.compose.runtime.remember {
+                mutableStateOf(YouTubeLogin.isLoggedIn(context))
+            }
+            if (loggedIn) {
+                SettingsLink(
+                    Icons.Outlined.AccountCircle, "Signed in",
+                    "Used only when a song is refused anonymously. Tap to log out.",
+                ) {
+                    YouTubeLogin.logout(context)
+                    loggedIn = false
+                }
+            } else {
+                SettingsLink(
+                    Icons.Outlined.AccountCircle, "Sign in (optional)",
+                    "Helps some refused songs. Not a permanent fix; " +
+                        "cookies stay on this phone.",
+                ) { open(SettingsPage.YouTubeLogin) }
+            }
         }
         SettingsSection("Downloads") {
             SettingsSwitch(
