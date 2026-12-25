@@ -208,7 +208,8 @@ internal class MusicCatalog(private val appContext: Context? = null) {
     ): Uri {
         // Overall watchdog: resolve + fallback must surface play or error
         // within the deadline, never an endless spinner.
-        resolveDeadlineMs = System.currentTimeMillis() + RESOLVE_BUDGET_MS
+        val startedAt = System.currentTimeMillis()
+        resolveDeadlineMs = startedAt + 22_000L
         try {
         val youtube = runCatching { resolve(id) }.getOrNull()
         val audio = youtube?.let { if (lowBandwidth) it.lowAudio ?: it.audio else it.audio }
@@ -217,8 +218,22 @@ internal class MusicCatalog(private val appContext: Context? = null) {
             sourceUserAgents[id] = youtube.userAgent
             return audio
         }
-        // Every YouTube client refused (or offered no audio): last resort
-        // is JioSaavn, strict title+artist match only, labelled in the UI.
+        // Regular YouTube alongside YouTube Music: the same song often
+        // exists as an official audio/video upload with a different video
+        // id that is not gated the way the Music track is. Search www,
+        // strict-ish match, resolve through the same ladder + PoToken.
+        resolveDeadlineMs = startedAt + RESOLVE_BUDGET_MS
+        if (!title.isNullOrBlank() && !artist.isNullOrBlank() && remainingMs() > 8_000) {
+            val yt = runCatching { youTubeFallback(id, title, artist, lowBandwidth) }.getOrNull()
+            if (yt != null) {
+                sourceLabels[id] = "YouTube"
+                sourceUserAgents[id] = yt.second
+                lastReport = (lastReport + " YouTube:OK").trim()
+                return yt.first
+            }
+            lastReport = (lastReport + " YouTube:nomatch").trim()
+        }
+        // Last resort is JioSaavn, strict title+artist match only.
         if (!title.isNullOrBlank() && !artist.isNullOrBlank() && remainingMs() > 3_000) {
             JioSaavnFallback.resolve(title, artist, lowBandwidth)?.let { uri ->
                 sourceLabels[id] = JioSaavnFallback.SOURCE_LABEL
@@ -236,6 +251,51 @@ internal class MusicCatalog(private val appContext: Context? = null) {
             resolveDeadlineMs = 0L
         }
     }
+
+    /** Search regular YouTube (www) for the same song and resolve the
+     *  best official-looking upload's audio. Returns uri + user agent. */
+    private fun youTubeFallback(
+        originalId: String, title: String, artist: String, lowBandwidth: Boolean,
+    ): Pair<Uri, String>? {
+        val cleanTitle = title.replace(Regex("\\s*[\\(\\[][^\\)\\]]*[\\)\\]]"), "").trim()
+        val cleanArtist = artist.replace(Regex("\\s*-\\s*Topic$"), "")
+            .replace(Regex("VEVO$"), "").trim()
+        val page = parseVideoPage(webCall(VIDEO_ORIGIN, "search",
+            JSONObject().put("query", "$cleanArtist $cleanTitle official audio")))
+        val bad = listOf("cover", "karaoke", "tribute", "remix", "nightcore",
+            "slowed", "sped up", "instrumental", "ringtone", "reaction")
+        val titleWords = normalizeWords(cleanTitle)
+        val artistWords = normalizeWords(cleanArtist)
+        val candidates = page.items.filter { it.id != originalId }
+            .map { track ->
+                val t = normalizeWords(track.title)
+                val a = normalizeWords(track.artist)
+                var score = 0
+                if (titleWords.isNotEmpty() && titleWords.all { it in t }) score += 4
+                if (artistWords.any { it in a || it in t }) score += 3
+                if ("official audio" in track.title.lowercase()) score += 3
+                if ("official video" in track.title.lowercase() ||
+                    "official music video" in track.title.lowercase()) score += 2
+                if (track.artist.endsWith("- Topic") || track.artist.contains("VEVO")) score += 2
+                if (bad.any { it in track.title.lowercase() &&
+                        it !in title.lowercase() }) score -= 10
+                track to score
+            }
+            .filter { it.second >= 6 }
+            .sortedByDescending { it.second }
+            .take(3)
+        for ((candidate, _) in candidates) {
+            if (remainingMs() <= 6_000) break
+            val resolved = runCatching { resolve(candidate.id) }.getOrNull() ?: continue
+            val audio = if (lowBandwidth) resolved.lowAudio ?: resolved.audio else resolved.audio
+            if (audio != null) return audio to resolved.userAgent
+        }
+        return null
+    }
+
+    private fun normalizeWords(value: String): Set<String> =
+        value.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+            .split(" ").filter { it.length > 1 }.toSet()
 
     fun hasLowerAudio(id: String): Boolean = streams[id]?.lowAudio != null
 
@@ -775,7 +835,7 @@ internal class MusicCatalog(private val appContext: Context? = null) {
 
     companion object {
         /** Whole resolve (ladder + PoToken + account + JioSaavn) budget. */
-        const val RESOLVE_BUDGET_MS = 35_000L
+        const val RESOLVE_BUDGET_MS = 50_000L
         const val TV_UA = "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebkit/538.1 (KHTML, like Gecko) SamsungBrowser/1.1 TV Safari/538.1"
         const val ANDROID_UA = "com.google.android.youtube/20.10.38 (Linux; U; Android 14; Pixel 8 Build/AP2A.240905.003) gzip"
         const val ANDROID_VR_UA = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
