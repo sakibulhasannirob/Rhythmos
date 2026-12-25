@@ -17,6 +17,51 @@
       "version": "0.147.945"
     },
     {
+      "consentCookie": false,
+      "fields": {
+        "deviceMake": "Apple",
+        "deviceModel": "RealityDevice17,1",
+        "osName": "visionOS",
+        "osVersion": "2.3.21O5565d"
+      },
+      "id": "101",
+      "name": "VISIONOS",
+      "origin": "video",
+      "userAgent": "com.google.ios.youtube/1.02 (RealityDevice17,1; U; visionOS 2_3)",
+      "userAgentField": false,
+      "version": "1.02"
+    },
+    {
+      "consentCookie": false,
+      "fields": {
+        "deviceMake": "Apple",
+        "deviceModel": "RealityDevice17,1",
+        "osName": "visionOS",
+        "osVersion": "26.6.0.23O770"
+      },
+      "id": "101",
+      "name": "VISIONOS",
+      "origin": "video",
+      "userAgent": "com.google.visionos.youtube/1.04(RealityDevice17,1; U; CPU visionOS 26_6_0 like Mac OS X; US)",
+      "userAgentField": false,
+      "version": "1.04"
+    },
+    {
+      "consentCookie": false,
+      "fields": {
+        "deviceMake": "Apple",
+        "deviceModel": "RealityDevice17,1",
+        "osName": "visionOS",
+        "osVersion": "26.5.23O471"
+      },
+      "id": "101",
+      "name": "VISIONOS",
+      "origin": "video",
+      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+      "userAgentField": false,
+      "version": "1.02"
+    },
+    {
       "consentCookie": true,
       "fields": {
         "androidSdkVersion": 34,
@@ -33,21 +78,6 @@
       "version": "20.10.38"
     },
     {
-      "consentCookie": false,
-      "fields": {
-        "deviceMake": "Apple",
-        "deviceModel": "RealityDevice17,1",
-        "osName": "visionOS",
-        "osVersion": "26.5.23O471"
-      },
-      "id": "101",
-      "name": "VISIONOS",
-      "origin": "video",
-      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
-      "userAgentField": true,
-      "version": "1.02"
-    },
-    {
       "consentCookie": true,
       "fields": {
         "androidSdkVersion": 32,
@@ -59,9 +89,9 @@
       "id": "28",
       "name": "ANDROID_VR",
       "origin": "video",
-      "userAgent": "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+      "userAgent": "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12; en_US; Oculus Quest 3; Build/SQ3A.220605.009.A1; Cronet/132.0.6808.3)",
       "userAgentField": true,
-      "version": "1.65.10"
+      "version": "1.61.48"
     },
     {
       "consentCookie": true,
@@ -98,7 +128,7 @@
   "probeStreams": true,
   "schemaVersion": 1,
   "secondPass": true,
-  "secondPassClients": 4,
+  "secondPassClients": 6,
   "secondPassRegion": "US",
   "updatedAt": "2026-12-25"
 }

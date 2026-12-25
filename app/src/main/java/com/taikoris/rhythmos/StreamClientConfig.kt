@@ -123,10 +123,10 @@ internal data class StreamConfig(
             if (root.optInt("schemaVersion", -1) != 1) return null
             val array = root.optJSONArray("clients") ?: return null
             val clients = buildList {
-                for (index in 0 until minOf(array.length(), 12)) {
+                for (index in 0 until minOf(array.length(), 16)) {
                     parseClient(array.optJSONObject(index))?.let(::add)
                 }
-            }.distinctBy { it.name to it.numericId }
+            }.distinctBy { Triple(it.name, it.numericId, it.version + it.userAgent) }
             if (clients.isEmpty()) return null
             return StreamConfig(
                 clients = clients,

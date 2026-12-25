@@ -875,7 +875,9 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
         return if (error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) {
             "Check your connection or choose a downloaded track."
         } else {
-            "This track is unavailable right now. Tap play to retry."
+            "This track is unavailable right now. Tap play to retry." +
+                app.catalog.lastStreamReport().takeIf { it.isNotBlank() }
+                    ?.let { "\n($it)" }.orEmpty()
         }
     }
 

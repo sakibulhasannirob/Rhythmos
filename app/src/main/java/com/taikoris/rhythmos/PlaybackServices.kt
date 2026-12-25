@@ -69,8 +69,10 @@ class RhythmosApp : Application() {
     private val audioHttp by lazy {
         DefaultHttpDataSource.Factory()
             .setUserAgent(MusicCatalog.AUDIO_UA)
-            .setConnectTimeoutMs(5_000)
-            .setReadTimeoutMs(6_000)
+            // Mobile data in BD can stall well past 6s on a healthy stream;
+            // a read timeout here surfaces as "track unavailable".
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000)
     }
     private fun resolveStream(uri: Uri): Uri {
         if (uri.host != Track.STREAM_HOST) return uri

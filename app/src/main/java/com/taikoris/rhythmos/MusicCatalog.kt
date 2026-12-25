@@ -25,6 +25,17 @@ internal class MusicCatalog {
     private val streams = ConcurrentHashMap<String, Streams>()
     @Volatile private var streamConfig: StreamConfig = StreamConfig.DEFAULT
     @Volatile private var streamConfigUntil = 0L
+    /** Visitor data issued by a /player response. The homepage scrape can
+     *  return nothing (consent/region interstitial on some networks), and
+     *  VISIONOS/ANDROID_VR bot-check without visitor data, so the value
+     *  YouTube itself issued is kept and reused. */
+    @Volatile private var playerVisitor = ""
+    /** Client identity that last failed in playback per track, excluded on
+     *  the next resolve so retries rotate clients instead of re-asking the
+     *  same gated client forever. */
+    private val excludedClients = ConcurrentHashMap<String, Pair<String, Long>>()
+    @Volatile private var lastReport = ""
+    fun lastStreamReport(): String = lastReport
 
     suspend fun search(query: String, filter: SearchFilter, cursor: SearchCursor? = null): SearchPage =
         coroutineScope {
@@ -168,7 +179,11 @@ internal class MusicCatalog {
             ?: throw IOException("YouTube did not offer a compatible video stream.")
     }
 
-    fun forgetStream(id: String) { streams.remove(id) }
+    fun forgetStream(id: String) {
+        streams.remove(id)?.clientKey?.let { key ->
+            excludedClients[id] = key to System.currentTimeMillis() + 10 * 60_000L
+        }
+    }
 
     fun transcript(id: String, locale: Locale): YouTubeTranscript? {
         for (caption in resolve(id).captions.preferredCaptions(locale).take(3)) {
@@ -246,12 +261,16 @@ internal class MusicCatalog {
         // URL actually answers a bounded range request with the issuing
         // client's user agent, so a gated or expired URL falls through to the
         // next client instead of surfacing as "track unavailable" in playback.
-        val visitor = webClient(MUSIC_ORIGIN).visitor
+        val visitor = webClient(MUSIC_ORIGIN).visitor.ifBlank { playerVisitor }
+        val report = StringBuilder()
+        val excluded = excludedClients[id]?.takeIf { it.second > now }?.first
         var config = currentStreamConfig()
         var chosen: JSONObject? = null
         var chosenUa = AUDIO_UA
         var fallback: JSONObject? = null
         var fallbackUa = AUDIO_UA
+        var chosenKey: String? = null
+        var fallbackKey: String? = null
         var lastReason: String? = null
         // If the whole ladder fails, force one config refetch and retry: a
         // server-side ladder fix then reaches this device immediately instead
@@ -266,7 +285,10 @@ internal class MusicCatalog {
                 config = currentStreamConfig(forceRefresh = true)
             }
             fun attempts(visitorData: String, regionOverride: String?): List<Triple<StreamClient, String, JSONObject>> =
-                config.clients.map { spec ->
+                config.clients.filter { spec ->
+                    excluded == null || "${spec.name}/${spec.version}" != excluded ||
+                        config.clients.all { "${it.name}/${it.version}" == excluded }
+                }.map { spec ->
                     val version = if (spec.version == "web") {
                         webClient(if (spec.musicOrigin) MUSIC_ORIGIN else VIDEO_ORIGIN).version
                     } else spec.version
@@ -284,35 +306,64 @@ internal class MusicCatalog {
                 if (config.secondPass && config.secondPassClients > 0) {
                     add(attempts("", config.secondPassRegion).take(config.secondPassClients))
                 }
-            }
-            outer@ for (pass in passes) {
+            }.toMutableList()
+            var passIndex = 0
+            outer@ while (passIndex < passes.size) {
+                val pass = passes[passIndex++]
                 for ((spec, ua, client) in pass) {
                     val origin = if (spec.musicOrigin) MUSIC_ORIGIN else VIDEO_ORIGIN
                     val candidate = runCatching {
                         call(origin, "player", spec.numericId, client, ua,
                             JSONObject().put("videoId", id), spec.consentCookie)
                     }.getOrNull() ?: continue
+                    candidate.optJSONObject("responseContext")?.optString("visitorData")
+                        ?.takeIf { it.length > 40 }?.let { playerVisitor = it }
                     val status = candidate.optJSONObject("playabilityStatus")
                     if (status?.optString("status") != "OK") {
+                        report.append(spec.name).append(':')
+                            .append(status?.optString("status") ?: "?").append(' ')
                         lastReason = status?.optString("reason")?.takeIf(String::isNotBlank) ?: lastReason
                         continue
                     }
-                    val audioUri = pickAudio(candidate)
-                    if (audioUri == null) continue
+                    val picked = pickAudioFormat(candidate)
+                    if (picked == null) {
+                        report.append(spec.name).append(":noaudio ")
+                        continue
+                    }
                     if (fallback == null) {
                         fallback = candidate
                         fallbackUa = ua
+                        fallbackKey = "${spec.name}/${spec.version}"
                     }
-                    if (!config.probeStreams || probeStream(audioUri, ua)) {
+                    if (!config.probeStreams || probeStream(picked.first, ua, picked.second)) {
+                        report.append(spec.name).append(":OK ")
                         chosen = candidate
                         chosenUa = ua
+                        chosenKey = "${spec.name}/${spec.version}"
                         break@outer
                     }
+                    report.append(spec.name).append(":probe403 ")
+                }
+                // Visitor sessions are gated at random: one homepage visitor
+                // can PO-cap every client while the next serves full tracks,
+                // and the cached visitor lives 6h. On total failure rotate
+                // through fresh homepage visitors (www, then music) and the
+                // player-issued one instead of retrying the flagged session.
+                if (chosen == null) {
+                    val tried = passes.mapNotNull {
+                        it.firstOrNull()?.third?.optString("visitorData")
+                    }.toSet()
+                    val fresh = sequenceOf(VIDEO_ORIGIN, MUSIC_ORIGIN)
+                        .map { readWebClient(it, System.currentTimeMillis()).visitor }
+                        .firstOrNull { it.isNotBlank() && it !in tried }
+                        ?: playerVisitor.takeIf { it.isNotBlank() && it !in tried }
+                    if (fresh != null && passes.size < 5) passes.add(attempts(fresh, null))
                 }
                 if (chosen != null) break
             }
             if (chosen != null) break
         }
+        lastReport = report.toString().trim()
         val response = chosen ?: fallback
             ?: throw IOException(lastReason ?: "YouTube is unable to play this video.")
         val userAgent = if (chosen != null) chosenUa else fallbackUa
@@ -340,37 +391,53 @@ internal class MusicCatalog {
             it.getQueryParameter("expire")?.toLongOrNull()?.times(1_000)
         }.minOrNull()
         return Streams(track, audio, lowAudio, videos, captions,
-            minOf(expiry?.minus(60_000) ?: Long.MAX_VALUE, now + 1_200_000), userAgent)
+            minOf(expiry?.minus(60_000) ?: Long.MAX_VALUE, now + 1_200_000), userAgent,
+            chosenKey ?: fallbackKey)
     }
 
-    /** Best direct audio URL in a player response, muxed formats included. */
-    private fun pickAudio(response: JSONObject): Uri? {
+    private fun pickAudio(response: JSONObject): Uri? = pickAudioFormat(response)?.first
+
+    /** Best direct audio URL + content length, muxed formats included. */
+    private fun pickAudioFormat(response: JSONObject): Pair<Uri, Long>? {
         val streaming = response.path("streamingData") ?: return null
         val adaptive = streaming.optJSONArray("adaptiveFormats").objects().toList()
-        fun audio(itag: Int): Uri? =
+        fun audio(itag: Int): Pair<Uri, Long>? =
             adaptive.filter { it.optInt("itag") == itag }.mapNotNull { format ->
-                format.mediaUri()?.let { it to (format.path("audioTrack")?.optBoolean("audioIsDefault") == true) }
-            }.maxByOrNull { if (it.second) 1 else 0 }?.first
+                format.mediaUri()?.let {
+                    Triple(it, format.optString("contentLength").toLongOrNull() ?: 0L,
+                        format.path("audioTrack")?.optBoolean("audioIsDefault") == true)
+                }
+            }.maxByOrNull { if (it.third) 1 else 0 }?.let { it.first to it.second }
         return audio(141) ?: audio(140) ?: audio(251) ?: audio(139) ?: audio(250) ?: audio(249)
             ?: adaptive.filter { it.optString("mimeType").startsWith("audio/") }
                 .sortedByDescending { it.optInt("bitrate") }
-                .firstNotNullOfOrNull { it.mediaUri() }
+                .firstNotNullOfOrNull { f -> f.mediaUri()?.let { it to (f.optString("contentLength").toLongOrNull() ?: 0L) } }
             // SABR-only responses still carry a muxed progressive format;
             // ExoPlayer can play its audio track when nothing else exists.
             ?: streaming.optJSONArray("formats").objects()
                 .sortedByDescending { it.optInt("bitrate") }
-                .firstNotNullOfOrNull { it.mediaUri() }
+                .firstNotNullOfOrNull { f -> f.mediaUri()?.let { it to (f.optString("contentLength").toLongOrNull() ?: 0L) } }
     }
 
-    /** A stream URL is only useful if googlevideo actually serves it. */
-    private fun probeStream(uri: Uri, userAgent: String): Boolean {
-        val request = Request.Builder().url(uri.toString())
-            .header("User-Agent", userAgent)
-            .header("Range", "bytes=0-1023")
-            .build()
-        return runCatching {
-            http.newCall(request).execute().use { it.code in 200..299 }
-        }.getOrDefault(false)
+    /**
+     * A stream URL is only useful if googlevideo actually serves it — the
+     * whole track, not just the start. PO-token-gated clients (ANDROID,
+     * ANDROID_VR, IOS since Aug 2026) serve roughly the first megabyte and
+     * then 403, so a probe at byte 0 passes and playback dies mid-buffer.
+     * Probe past that allowance too when the track is long enough.
+     */
+    private fun probeStream(uri: Uri, userAgent: String, contentLength: Long = 0): Boolean {
+        fun range(offset: Long): Boolean {
+            val request = Request.Builder().url(uri.toString())
+                .header("User-Agent", userAgent)
+                .header("Range", "bytes=$offset-${offset + 1023}")
+                .build()
+            return runCatching {
+                http.newCall(request).execute().use { it.code in 200..299 }
+            }.getOrDefault(false)
+        }
+        if (!range(0)) return false
+        return contentLength <= 1_300_000 || range(minOf(1_200_000L, contentLength - 1024))
     }
 
     /** User agent googlevideo expects for the cached stream of [id]. */
@@ -483,6 +550,7 @@ internal class MusicCatalog {
         val captions: List<CaptionTrack>,
         val expiresAt: Long,
         val userAgent: String = AUDIO_UA,
+        val clientKey: String? = null,
     )
 
     companion object {
