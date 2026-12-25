@@ -47,19 +47,12 @@ internal data class StreamConfig(
             "https://raw.githubusercontent.com/sakibulhasannirob/Rhythmos/main/config/stream-clients.json"
         const val CACHE_TTL_MS = 6 * 60 * 60 * 1_000L
 
-        /** Built-in v2.5.3 ladder; also the day-one remote config contents. */
+        /** Built-in ladder mirroring the remote config, IOS_PRODUCER first. */
         val DEFAULT = StreamConfig(
             clients = listOf(
-                StreamClient(
-                    "VISIONOS", "101", "1.02", MusicCatalog.AUDIO_UA,
-                    musicOrigin = false, consentCookie = false, userAgentField = true,
-                    fields = mapOf(
-                        "deviceMake" to "Apple",
-                        "deviceModel" to "RealityDevice17,1",
-                        "osName" to "visionOS",
-                        "osVersion" to "26.5.23O471",
-                    ),
-                ),
+                // IOS_PRODUCER leads: the only consistently uncapped client
+                // in testing. Built-in defaults must match the remote
+                // ladder order, or a stale/failed config fetch demotes it.
                 StreamClient(
                     "IOS_PRODUCER", "92", "0.147.945", MusicCatalog.IOS_PRODUCER_UA,
                     musicOrigin = false, consentCookie = false, userAgentField = true,
@@ -71,12 +64,26 @@ internal data class StreamConfig(
                     ),
                 ),
                 StreamClient(
-                    "WEB_REMIX", "67", "web", MusicCatalog.WEB_UA,
-                    musicOrigin = true, consentCookie = true, fields = emptyMap(),
+                    "VISIONOS", "101", "1.02",
+                    "com.google.ios.youtube/1.02 (RealityDevice17,1; U; visionOS 2_3)",
+                    musicOrigin = false, consentCookie = false,
+                    fields = mapOf(
+                        "deviceMake" to "Apple",
+                        "deviceModel" to "RealityDevice17,1",
+                        "osName" to "visionOS",
+                        "osVersion" to "2.3.21O5565d",
+                    ),
                 ),
                 StreamClient(
-                    "TVHTML5", "7", "7.20250101.10.00", MusicCatalog.TV_UA,
-                    musicOrigin = false, consentCookie = true, userAgentField = true, fields = emptyMap(),
+                    "VISIONOS", "101", "1.04",
+                    "com.google.visionos.youtube/1.04(RealityDevice17,1; U; CPU visionOS 26_6_0 like Mac OS X; US)",
+                    musicOrigin = false, consentCookie = false,
+                    fields = mapOf(
+                        "deviceMake" to "Apple",
+                        "deviceModel" to "RealityDevice17,1",
+                        "osName" to "visionOS",
+                        "osVersion" to "26.6.0.23O770",
+                    ),
                 ),
                 StreamClient(
                     "ANDROID", "3", "20.10.38", MusicCatalog.ANDROID_UA,
@@ -90,7 +97,8 @@ internal data class StreamConfig(
                     ),
                 ),
                 StreamClient(
-                    "ANDROID_VR", "28", "1.65.10", MusicCatalog.ANDROID_VR_UA,
+                    "ANDROID_VR", "28", "1.61.48",
+                    "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12; en_US; Oculus Quest 3; Build/SQ3A.220605.009.A1; Cronet/132.0.6808.3)",
                     musicOrigin = false, consentCookie = true, userAgentField = true,
                     fields = mapOf(
                         "deviceMake" to "Oculus",
@@ -101,15 +109,23 @@ internal data class StreamConfig(
                     ),
                 ),
                 StreamClient(
+                    "WEB_REMIX", "67", "web", MusicCatalog.WEB_UA,
+                    musicOrigin = true, consentCookie = true, fields = emptyMap(),
+                ),
+                StreamClient(
+                    "TVHTML5", "7", "7.20250101.10.00", MusicCatalog.TV_UA,
+                    musicOrigin = false, consentCookie = true, userAgentField = true, fields = emptyMap(),
+                ),
+                StreamClient(
                     "WEB", "1", "web", MusicCatalog.WEB_UA,
                     musicOrigin = false, consentCookie = true, fields = emptyMap(),
                 ),
             ),
             probeStreams = true,
             secondPass = true,
-            secondPassClients = 4,
+            secondPassClients = 2,
             secondPassRegion = "US",
-            errorRetries = 3,
+            errorRetries = 1,
         )
 
         private val NAME = Regex("[A-Z][A-Z0-9_]{1,31}")

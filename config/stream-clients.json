@@ -124,11 +124,11 @@
       "version": "web"
     }
   ],
-  "errorRetries": 3,
+  "errorRetries": 1,
   "probeStreams": true,
   "schemaVersion": 1,
   "secondPass": true,
-  "secondPassClients": 6,
+  "secondPassClients": 2,
   "secondPassRegion": "US",
   "updatedAt": "2026-12-25"
 }
