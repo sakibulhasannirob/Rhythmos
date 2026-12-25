@@ -258,7 +258,11 @@ internal class MusicCatalog {
         // of after the cache TTL.
         for (round in 0..1) {
             if (round == 1) {
-                if (chosen != null || fallback != null) break
+                // A probe-failed fallback is not success: its URL already
+                // refused a range request, so returning it surfaces as
+                // "track unavailable". Force-refresh the config and retry
+                // the (possibly fixed) ladder; fallback stays last resort.
+                if (chosen != null) break
                 config = currentStreamConfig(forceRefresh = true)
             }
             fun attempts(visitorData: String, regionOverride: String?): List<Triple<StreamClient, String, JSONObject>> =
@@ -307,7 +311,7 @@ internal class MusicCatalog {
                 }
                 if (chosen != null) break
             }
-            if (chosen != null || fallback != null) break
+            if (chosen != null) break
         }
         val response = chosen ?: fallback
             ?: throw IOException(lastReason ?: "YouTube is unable to play this video.")

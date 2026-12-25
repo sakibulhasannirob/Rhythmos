@@ -107,7 +107,7 @@ internal data class StreamConfig(
             ),
             probeStreams = true,
             secondPass = true,
-            secondPassClients = 2,
+            secondPassClients = 4,
             secondPassRegion = "US",
             errorRetries = 3,
         )
