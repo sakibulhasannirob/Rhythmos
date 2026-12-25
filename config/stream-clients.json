@@ -33,6 +33,38 @@
     },
     {
       "consentCookie": true,
+      "fields": {
+        "androidSdkVersion": 32,
+        "deviceMake": "Oculus",
+        "deviceModel": "Quest 3",
+        "osName": "Android",
+        "osVersion": "12L"
+      },
+      "id": "28",
+      "name": "ANDROID_VR",
+      "origin": "video",
+      "userAgent": "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+      "userAgentField": true,
+      "version": "1.65.10"
+    },
+    {
+      "consentCookie": true,
+      "fields": {
+        "androidSdkVersion": 34,
+        "deviceMake": "Google",
+        "deviceModel": "Pixel 8",
+        "osName": "Android",
+        "osVersion": "14"
+      },
+      "id": "3",
+      "name": "ANDROID",
+      "origin": "video",
+      "userAgent": "com.google.android.youtube/20.10.38 (Linux; U; Android 14; Pixel 8 Build/AP2A.240905.003) gzip",
+      "userAgentField": true,
+      "version": "20.10.38"
+    },
+    {
+      "consentCookie": true,
       "fields": {},
       "id": "67",
       "name": "WEB_REMIX",
@@ -53,38 +85,6 @@
     },
     {
       "consentCookie": true,
-      "fields": {
-        "androidSdkVersion": 34,
-        "deviceMake": "Google",
-        "deviceModel": "Pixel 8",
-        "osName": "Android",
-        "osVersion": "14"
-      },
-      "id": "3",
-      "name": "ANDROID",
-      "origin": "video",
-      "userAgent": "com.google.android.youtube/20.10.38 (Linux; U; Android 14; Pixel 8 Build/AP2A.240905.003) gzip",
-      "userAgentField": true,
-      "version": "20.10.38"
-    },
-    {
-      "consentCookie": true,
-      "fields": {
-        "androidSdkVersion": 32,
-        "deviceMake": "Oculus",
-        "deviceModel": "Quest 3",
-        "osName": "Android",
-        "osVersion": "12L"
-      },
-      "id": "28",
-      "name": "ANDROID_VR",
-      "origin": "video",
-      "userAgent": "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-      "userAgentField": true,
-      "version": "1.65.10"
-    },
-    {
-      "consentCookie": true,
       "fields": {},
       "id": "1",
       "name": "WEB",
@@ -100,5 +100,5 @@
   "secondPass": true,
   "secondPassClients": 2,
   "secondPassRegion": "US",
-  "updatedAt": "2026-12-21"
+  "updatedAt": "2026-12-25"
 }
