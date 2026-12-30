@@ -10,6 +10,7 @@ internal sealed interface CatalogItem {
 internal enum class SearchFilter(val label: String, val musicParams: String? = null) {
     All("All"),
     Songs("Songs", "EgWKAQIIAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D"),
+    Artists("Artists", "EgWKAQIgAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D"),
     Videos("Videos"),
     Albums("Albums", "EgWKAQIYAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D"),
     Playlists("Playlists", "EgeKAQQoADgBahIQAxAEEAkQDhAKEAUQERAQEBU%3D"),
@@ -23,7 +24,11 @@ internal data class CatalogGroup(
     val params: String?,
 ) : CatalogItem {
     override val catalogKey get() = "group:$id"
-    val kind get() = if (id.startsWith("MPRE")) "Album" else "Playlist"
+    val kind get() = when {
+        id.startsWith("MPRE") -> "Album"
+        id.startsWith("UC") -> "Artist"
+        else -> "Playlist"
+    }
 }
 
 internal data class CatalogShelf(val title: String, val items: List<CatalogItem>)
@@ -40,6 +45,11 @@ internal fun parseMusicPage(response: JSONObject): CatalogPage<CatalogItem> {
         .mapNotNull(::musicItem).distinctBy(CatalogItem::catalogKey).toList()
     return CatalogPage(items, scope.continuation())
 }
+
+internal fun parseSuggestions(response: JSONObject): List<String> =
+    response.data().renderers("searchSuggestionRenderer")
+        .mapNotNull { it.optJSONObject("suggestion").text().takeIf(String::isNotBlank) }
+        .distinct().take(8).toList()
 
 internal fun parseVideoPage(response: JSONObject): CatalogPage<Track> {
     val scope = response.data()
@@ -106,7 +116,9 @@ private fun musicItem(row: JSONObject): CatalogItem? {
         ?.optJSONObject("thumbnail").cover()
     val browse = navigation?.optJSONObject("browseEndpoint")
     val browseId = browse?.optString("browseId").orEmpty()
-    if (browseId.startsWith("MPRE") || browseId.startsWith("VL")) {
+    if (browseId.startsWith("MPRE") || browseId.startsWith("VL") ||
+        browseId.startsWith("UC") || browseId.startsWith("PL") ||
+        browseId.startsWith("RD")) {
         return CatalogGroup(browseId, title, credits.text(), artwork,
             browse?.optString("params")?.ifBlank { null })
     }

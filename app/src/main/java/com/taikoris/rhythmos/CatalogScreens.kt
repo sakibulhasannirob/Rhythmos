@@ -276,7 +276,7 @@ internal fun SearchScreen(
             Column(Modifier.fillMaxWidth().background(Background)) {
                 OutlinedTextField(
                     value = model.query, onValueChange = { model.search(it) },
-                    modifier = Modifier.fillMaxWidth(), label = { Text("Songs, videos or YouTube link") },
+                    modifier = Modifier.fillMaxWidth(), label = { Text("Songs, artists, topics or YouTube link") },
                     leadingIcon = { Icon(Icons.Outlined.Search, null) },
                     trailingIcon = {
                         if (model.query.isNotEmpty()) {
@@ -306,6 +306,19 @@ internal fun SearchScreen(
                         }
                     }
                 }
+                if (model.query.isNotBlank() && model.suggestions.isNotEmpty()) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        for (suggestion in model.suggestions) {
+                            MoodChip(suggestion) {
+                                focus.clearFocus()
+                                model.search(suggestion, immediate = true)
+                            }
+                        }
+                    }
+                }
                 Spacer(Modifier.height(12.dp))
             }
         }
@@ -320,8 +333,8 @@ internal fun SearchScreen(
                     }
                 }
             }
-            model.searchBusy -> item { CatalogLoading("Searching YouTube") }
-            error != null -> item {
+            model.searchBusy && results.isEmpty() -> item { CatalogLoading("Searching YouTube") }
+            error != null && results.isEmpty() -> item {
                 EmptyState(Icons.Outlined.Search, "Search unavailable", error, "Try again") {
                     model.search(model.query, immediate = true)
                 }

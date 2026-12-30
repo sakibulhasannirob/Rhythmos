@@ -17,6 +17,7 @@ import com.zemer.cipher.ZemerCipher
 import com.zemer.cipher.potoken.PoTokenGenerator
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -26,7 +27,7 @@ import org.json.JSONObject
 
 internal class MusicCatalog(private val appContext: Context? = null) {
     private val http = OkHttpClient.Builder()
-        .callTimeout(java.time.Duration.ofSeconds(8))
+        .callTimeout(java.time.Duration.ofSeconds(15))
         .build()
     private val captionsHttp by lazy { http.newBuilder().followRedirects(false).build() }
     private val webClients = ConcurrentHashMap<String, WebClient>()
@@ -80,58 +81,146 @@ internal class MusicCatalog(private val appContext: Context? = null) {
     private val sourceUserAgents = ConcurrentHashMap<String, String>()
     fun sourceLabel(id: String): String? = sourceLabels[id]
 
-    suspend fun search(query: String, filter: SearchFilter, cursor: SearchCursor? = null): SearchPage =
-        coroutineScope {
-            if (cursor == null) {
-                linkedVideoId(query)?.let { id ->
-                    return@coroutineScope SearchPage(listOf(resolve(id).track.copy(isVideo = filter != SearchFilter.Songs)))
-                }
+    /**
+     * Advanced search: YT Music mixed results (artists/albums/playlists),
+     * the filtered list (songs/artists/albums/playlists) and regular
+     * YouTube videos are fetched in parallel and merged, so singer names
+     * and topic queries ("football songs") return results instead of an
+     * empty page. If everything comes back empty it retries with a US
+     * region, then with the top search suggestion (typo correction), then
+     * with "<query> songs". Empty only when truly nothing exists.
+     */
+    suspend fun search(query: String, filter: SearchFilter, cursor: SearchCursor? = null): SearchPage {
+        if (cursor == null) {
+            linkedVideoId(query)?.let { id ->
+                return SearchPage(listOf(resolve(id).track.copy(isVideo = filter != SearchFilter.Songs)))
             }
-            val music = if (filter != SearchFilter.Videos && (cursor == null || cursor.music != null)) {
-                async(Dispatchers.IO) {
-                    requestPage {
-                        val params = filter.musicParams ?: SearchFilter.Songs.musicParams
-                        val body = cursor?.music?.let(::continuationBody)
-                            ?: JSONObject().put("query", query).put("params", params)
-                        parseMusicPage(webCall(MUSIC_ORIGIN, "search", body))
-                    }
-                }
-            } else null
-            val videos = if (filter in setOf(SearchFilter.All, SearchFilter.Videos) &&
-                (cursor == null || cursor.videos != null)
-            ) {
-                async(Dispatchers.IO) {
-                    requestPage {
-                        val body = cursor?.videos?.let(::continuationBody)
-                            ?: JSONObject().put("query", query).put("params", "EgIQAQ%3D%3D")
-                        parseVideoPage(webCall(VIDEO_ORIGIN, "search", body))
-                    }
-                }
-            } else null
-            val musicResult = music?.await()
-            val videosResult = videos?.await()
-            val musicPage = musicResult?.getOrNull()
-            val videoPage = videosResult?.getOrNull()
-            if (musicPage == null && videoPage == null) {
-                throw musicResult?.exceptionOrNull() ?: videosResult?.exceptionOrNull()
-                    ?: IOException("No search page is available.")
+            val page = searchOnce(query, filter, regionOverride = null)
+            if (page.items.isNotEmpty()) return page
+            if (region() != "US") {
+                val us = searchOnce(query, filter, regionOverride = "US")
+                if (us.items.isNotEmpty()) return us
             }
-            val songs = musicPage?.items.orEmpty().map {
-                if (it is Track) it.copy(isVideo = false) else it
+            val variants = buildList {
+                runCatching { withContext(Dispatchers.IO) { suggestions(query) }.firstOrNull() }.getOrNull()
+                    ?.takeIf { !it.equals(query, ignoreCase = true) }?.let(::add)
+                if (!query.contains("song", ignoreCase = true) &&
+                    !query.contains("music", ignoreCase = true)) add("$query songs")
             }
-            val clips = videoPage?.items.orEmpty()
-            val items = buildList {
-                for (index in 0 until maxOf(songs.size, clips.size)) {
-                    songs.getOrNull(index)?.let(::add)
-                    clips.getOrNull(index)?.let(::add)
-                }
+            for (variant in variants) {
+                val retry = searchOnce(variant, filter, regionOverride = "US")
+                if (retry.items.isNotEmpty()) return retry
             }
-            val next = SearchCursor(
-                musicPage?.next ?: cursor?.music?.takeIf { musicResult?.isFailure == true },
-                videoPage?.next ?: cursor?.videos?.takeIf { videosResult?.isFailure == true },
-            ).takeIf { it.music != null || it.videos != null }
-            SearchPage(items.distinctBy(CatalogItem::catalogKey), next)
+            return page
         }
+        return searchContinuation(query, filter, cursor)
+    }
+
+    private suspend fun searchOnce(
+        query: String, filter: SearchFilter, regionOverride: String?,
+    ): SearchPage = coroutineScope {
+        fun musicBody(params: String?) = JSONObject().put("query", query)
+            .apply { params?.let { put("params", it) } }
+        val mixed = async(Dispatchers.IO) {
+            requestPage { parseMusicPage(webCall(MUSIC_ORIGIN, "search", musicBody(null), regionOverride)) }
+        }
+        val filteredParams = when (filter) {
+            SearchFilter.All -> SearchFilter.Songs.musicParams
+            SearchFilter.Videos -> null
+            else -> filter.musicParams
+        }
+        val filtered = if (filteredParams != null) async(Dispatchers.IO) {
+            requestPage { parseMusicPage(webCall(MUSIC_ORIGIN, "search", musicBody(filteredParams), regionOverride)) }
+        } else null
+        val videos = async(Dispatchers.IO) {
+            requestPage {
+                parseVideoPage(webCall(VIDEO_ORIGIN, "search",
+                    JSONObject().put("query", query).put("params", "EgIQAQ%3D%3D"), regionOverride))
+            }
+        }
+        val mixedResult = mixed.await()
+        val filteredResult = filtered?.await()
+        val videosResult = videos.await()
+        val mixedPage = mixedResult.getOrNull()
+        val filteredPage = filteredResult?.getOrNull()
+        val videoPage = videosResult.getOrNull()
+        if (mixedPage == null && filteredPage == null && videoPage == null) {
+            throw mixedResult.exceptionOrNull() ?: filteredResult?.exceptionOrNull()
+                ?: videosResult.exceptionOrNull() ?: IOException("No search page is available.")
+        }
+        val mixedItems = mixedPage?.items.orEmpty()
+        val filteredItems = filteredPage?.items.orEmpty()
+        val clips = videoPage?.items.orEmpty()
+        fun List<CatalogItem>.tracks() = filterIsInstance<Track>().map { it.copy(isVideo = false) }
+        fun List<CatalogItem>.groups() = filterIsInstance<CatalogGroup>()
+        val items = when (filter) {
+            SearchFilter.All -> buildList {
+                addAll(mixedItems.groups().take(4))
+                addAll(filteredItems.tracks())
+                addAll(mixedItems.tracks())
+                addAll(mixedItems.groups().drop(4))
+                addAll(clips)
+            }
+            SearchFilter.Songs -> filteredItems.tracks()
+                .ifEmpty { mixedItems.tracks() }
+                .ifEmpty { clips.map { it.copy(isVideo = false) } }
+            SearchFilter.Artists -> filteredItems.groups()
+                .ifEmpty { mixedItems.groups().filter { it.id.startsWith("UC") } }
+            SearchFilter.Albums -> filteredItems.groups()
+                .ifEmpty { mixedItems.groups().filter { it.id.startsWith("MPRE") } }
+            SearchFilter.Playlists -> filteredItems.groups()
+                .ifEmpty { mixedItems.groups().filter { !it.id.startsWith("UC") && !it.id.startsWith("MPRE") } }
+            SearchFilter.Videos -> clips.ifEmpty { mixedItems.tracks().map { it.copy(isVideo = true) } }
+        }
+        val next = SearchCursor(
+            filteredPage?.next ?: mixedPage?.next,
+            if (filter in setOf(SearchFilter.All, SearchFilter.Videos)) videoPage?.next else null,
+        ).takeIf { it.music != null || it.videos != null }
+        SearchPage(items.distinctBy(CatalogItem::catalogKey), next)
+    }
+
+    private suspend fun searchContinuation(
+        query: String, filter: SearchFilter, cursor: SearchCursor,
+    ): SearchPage = coroutineScope {
+        val music = if (filter != SearchFilter.Videos && cursor.music != null) {
+            async(Dispatchers.IO) {
+                requestPage { parseMusicPage(webCall(MUSIC_ORIGIN, "search", continuationBody(cursor.music))) }
+            }
+        } else null
+        val videos = if (filter in setOf(SearchFilter.All, SearchFilter.Videos) && cursor.videos != null) {
+            async(Dispatchers.IO) {
+                requestPage { parseVideoPage(webCall(VIDEO_ORIGIN, "search", continuationBody(cursor.videos))) }
+            }
+        } else null
+        val musicResult = music?.await()
+        val videosResult = videos?.await()
+        val musicPage = musicResult?.getOrNull()
+        val videoPage = videosResult?.getOrNull()
+        if (musicPage == null && videoPage == null) {
+            throw musicResult?.exceptionOrNull() ?: videosResult?.exceptionOrNull()
+                ?: IOException("No search page is available.")
+        }
+        val songs = musicPage?.items.orEmpty().map {
+            if (it is Track) it.copy(isVideo = false) else it
+        }
+        val clips = videoPage?.items.orEmpty()
+        val items = buildList {
+            for (index in 0 until maxOf(songs.size, clips.size)) {
+                songs.getOrNull(index)?.let(::add)
+                clips.getOrNull(index)?.let(::add)
+            }
+        }
+        val next = SearchCursor(
+            musicPage?.next ?: cursor.music?.takeIf { musicResult?.isFailure == true },
+            videoPage?.next ?: cursor.videos?.takeIf { videosResult?.isFailure == true },
+        ).takeIf { it.music != null || it.videos != null }
+        SearchPage(items.distinctBy(CatalogItem::catalogKey), next)
+    }
+
+    fun suggestions(query: String): List<String> =
+        parseSuggestions(webCall(MUSIC_ORIGIN, "music/get_search_suggestions",
+            JSONObject().put("input", query)))
+
 
     suspend fun discover(): List<CatalogShelf> = coroutineScope {
         val queries = listOf(
@@ -819,11 +908,14 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         return id?.takeIf(VideoId::matches)
     }
 
-    private fun webCall(origin: String, endpoint: String, payload: JSONObject): JSONObject {
+    private fun webCall(
+        origin: String, endpoint: String, payload: JSONObject, regionOverride: String? = null,
+    ): JSONObject {
         val web = webClient(origin)
         val music = origin == MUSIC_ORIGIN
         return call(origin, endpoint, if (music) "67" else "1",
-            baseClient(if (music) "WEB_REMIX" else "WEB", web.version, web.visitor), WEB_UA, payload)
+            baseClient(if (music) "WEB_REMIX" else "WEB", web.version, web.visitor, regionOverride),
+            WEB_UA, payload)
     }
 
     private fun webClient(origin: String): WebClient {
@@ -893,9 +985,11 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         }
     }
 
-    private fun baseClient(name: String, version: String, visitor: String) = JSONObject()
+    private fun baseClient(
+        name: String, version: String, visitor: String, regionOverride: String? = null,
+    ) = JSONObject()
         .put("clientName", name).put("clientVersion", version)
-        .put("hl", "en").put("gl", region())
+        .put("hl", "en").put("gl", regionOverride ?: region())
         .apply { if (visitor.isNotBlank()) put("visitorData", visitor) }
 
     private fun continuationBody(token: String) = JSONObject().put("continuation", token)

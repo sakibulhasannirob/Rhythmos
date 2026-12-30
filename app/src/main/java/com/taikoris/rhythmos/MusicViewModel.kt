@@ -105,6 +105,8 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
         private set
     var searchError by mutableStateOf<String?>(null)
         private set
+    var suggestions by mutableStateOf<List<String>>(emptyList())
+        private set
     var searchCursor by mutableStateOf<SearchCursor?>(null)
         private set
     var loadingMore by mutableStateOf(false)
@@ -214,7 +216,10 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
         searchFilter = filter
         val term = value.trim()
         queryJob?.cancel()
-        results = emptyList()
+        if (term.isEmpty()) {
+            results = emptyList()
+            suggestions = emptyList()
+        }
         searchError = null
         searchCursor = null
         loadingMore = false
@@ -223,10 +228,15 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
         if (term.isEmpty()) return
         queryJob = viewModelScope.launch {
             if (!immediate) delay(360)
+            val suggestionJob = async(Dispatchers.IO) {
+                runCatching { app.catalog.suggestions(term) }.getOrDefault(emptyList())
+            }
             try {
                 val page = withContext(Dispatchers.IO) { app.catalog.search(term, filter) }
                 results = page.items
                 searchCursor = page.next
+                suggestions = suggestionJob.await()
+                    .filter { !it.equals(term, ignoreCase = true) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
