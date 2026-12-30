@@ -38,6 +38,22 @@ internal fun MediaItem.queuePage(): QueuePage? = mediaMetadata.extras?.getString
     runCatching { QueuePage.fromJson(JSONObject(it)) }.getOrNull()
 }
 
+/**
+ * Identity of a song regardless of upload: the same track exists on
+ * YouTube Music under several video ids (album cut, single, official
+ * video), so id-only dedupe let autoplay bounce A -> B -> A again.
+ * Normalised title + primary artist catches those alternate uploads.
+ */
+internal fun Track.songKey(): String {
+    fun clean(value: String) = value.lowercase()
+        .replace(Regex("\\([^)]*\\)|\\[[^]]*]"), " ")
+        .replace(Regex("\\b(feat|ft|featuring)\\b.*$"), " ")
+        .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+        .trim()
+    val artist = clean(artist.removeSuffix("- Topic")).substringBefore(" ")
+    return clean(title) + "|" + artist
+}
+
 internal fun MediaItem.isAutoplay() = mediaMetadata.extras?.getBoolean(AUTOPLAY_EXTRA) == true
 
 internal fun MediaItem.withQueuePage(page: QueuePage?): MediaItem {
@@ -56,6 +72,10 @@ internal class QueueAutoplay(private val app: RhythmosApp, private val player: P
     private var fetching: Job? = null
     private var tail: Tail? = null
     private var attempts = 0
+    // Songs actually heard this session (ids + songKeys), newest last.
+    // Autoplay must never re-pick these, even under a different video id
+    // or after old queue items were trimmed away.
+    private val played = LinkedHashSet<String>()
     private var retryAt = 0L
     private var closed = false
 
@@ -65,6 +85,17 @@ internal class QueueAutoplay(private val app: RhythmosApp, private val player: P
     }
 
     override fun onEvents(player: Player, events: Player.Events) = schedule(0)
+
+    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        Track.fromItem(mediaItem)?.let(::rememberPlayed)
+    }
+
+    private fun rememberPlayed(track: Track) {
+        played.remove(track.id); played.add(track.id)
+        val key = track.songKey()
+        played.remove(key); played.add(key)
+        while (played.size > 120) played.remove(played.first())
+    }
 
     private fun schedule(delay: Long) {
         if (closed) return
@@ -107,9 +138,18 @@ internal class QueueAutoplay(private val app: RhythmosApp, private val player: P
         }
 
         val tracks = List(current.count) { Track.fromItem(player.getMediaItemAt(it)) }.filterNotNull()
+        Track.fromItem(player.currentMediaItem)?.let(::rememberPlayed)
         val seeds = tracks.asReversed().filter { it.youtubeVideoId != null }.distinctBy(Track::id).take(3)
         if (current.page == null && seeds.isEmpty()) return
         val existing = tracks.map(Track::id).toSet()
+        // Everything already queued, heard this session, or in the saved
+        // recent list is off-limits for autoplay picks - by id and by
+        // songKey, so an alternate upload of a just-played song cannot
+        // bounce back in as the "next" song.
+        val recent = runCatching { MusicLibrary(app).read("recent") }.getOrDefault(emptyList())
+        val excludedIds = existing + played + recent.map(Track::id)
+        val excludedKeys = tracks.map { it.songKey() }.toSet() + played +
+            recent.map { it.songKey() }
         attempts++
         fetching = scope.launch {
             try {
@@ -117,9 +157,20 @@ internal class QueueAutoplay(private val app: RhythmosApp, private val player: P
                     current.page?.let { page ->
                         app.catalog.followCollection(page, existing)
                     } ?: CatalogPage(
-                        seeds.firstNotNullOfOrNull { seed ->
-                            app.catalog.radio(seed).filter { it.id !in existing }.take(6).takeIf { it.isNotEmpty() }
-                        }.orEmpty(), null,
+                        buildList {
+                            val seenIds = excludedIds.toMutableSet()
+                            val seenKeys = excludedKeys.toMutableSet()
+                            for (seed in seeds) {
+                                if (size >= 6) break
+                                for (candidate in app.catalog.radio(seed)) {
+                                    if (size >= 6) break
+                                    if (candidate.id in seenIds || candidate.songKey() in seenKeys) continue
+                                    seenIds += candidate.id
+                                    seenKeys += candidate.songKey()
+                                    add(candidate)
+                                }
+                            }
+                        }, null,
                     )
                 }
                 if (snapshot() != current) return@launch

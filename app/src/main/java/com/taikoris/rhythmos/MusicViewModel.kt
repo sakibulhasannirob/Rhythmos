@@ -444,15 +444,27 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
                 return@launch
             }
             if (player.currentMediaItem?.mediaId != track.id) return@launch
+            // Radio seeded from this song often returns the previous song
+            // under a different video id; drop anything already queued
+            // (by id or songKey) so it cannot bounce straight back.
+            val queued = (0 until player.mediaItemCount)
+                .mapNotNull { Track.fromItem(player.getMediaItemAt(it)) }
+            val fresh = songs.filter { candidate ->
+                queued.none { it.id == candidate.id || it.songKey() == candidate.songKey() }
+            }.distinctBy { it.songKey() }
+            if (fresh.isEmpty()) {
+                message = "Song radio is unavailable for this track."
+                return@launch
+            }
             val lowBandwidth = app.streamingSettings.preferLowAudio()
             val downloaded = offline.filter { it.state == Download.STATE_COMPLETED }.map { it.track.id }.toSet()
             val next = player.currentMediaItemIndex + 1
-            player.replaceMediaItems(next, player.mediaItemCount, songs.map {
+            player.replaceMediaItems(next, player.mediaItemCount, fresh.map {
                 it.mediaItem(lowBandwidth && it.id !in downloaded)
             })
             if (player.playbackState == Player.STATE_IDLE) player.prepare()
             player.play()
-            message = "Song radio added ${songs.size} tracks"
+            message = "Song radio added ${fresh.size} tracks"
         }
     }
 
