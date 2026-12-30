@@ -120,6 +120,11 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
     var discoverError by mutableStateOf(false)
         private set
     var recommendations by mutableStateOf<List<Track>>(emptyList())
+    var dailyMix by mutableStateOf<List<Track>>(emptyList())
+        private set
+    val topArtist: String?
+        get() = (recent + favorites).groupingBy { it.artist }.eachCount()
+            .maxByOrNull { it.value }?.key
         private set
     var catalogGroup by mutableStateOf<CatalogGroup?>(null)
         private set
@@ -201,6 +206,22 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun handleIntent(intent: Intent) {
+        // rhythmos://track/<id>?t=&a=&art= — a friend's shared song card.
+        val data = intent.data
+        if (intent.action == Intent.ACTION_VIEW && data?.scheme == "rhythmos" && data.host == "track") {
+            val id = data.lastPathSegment.orEmpty()
+            if (VideoId.matches(id)) {
+                val shared = Track(
+                    id = id,
+                    title = data.getQueryParameter("t")?.ifBlank { null } ?: "Shared song",
+                    artist = data.getQueryParameter("a")?.ifBlank { null } ?: "Rhythmos",
+                    artwork = data.getQueryParameter("art")?.ifBlank { null },
+                )
+                playerOpen = true
+                play(listOf(shared), 0)
+                message = "Shared song: ${shared.title}"
+            }
+        }
         if (intent.getBooleanExtra(PlaybackService.OPEN_PLAYER, false)) playerOpen = true
         if (intent.getBooleanExtra(OfflineService.OPEN_DOWNLOADS, false)) downloadsRequested = true
         if (intent.getBooleanExtra(AppUpdates.OPEN_UPDATES, false)) appUpdatesRequested = true
@@ -308,8 +329,10 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
         recommendationsJob?.cancel()
         if (candidates.isEmpty()) {
             recommendations = emptyList()
+            dailyMix = emptyList()
             return
         }
+        rebuildDailyMix()
         if (refresh) {
             recommendationRefreshes++
             val visible = recommendations
@@ -346,7 +369,25 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
                 val skip = (refreshNumber * 3) % interleaved.size
                 recommendations = (interleaved.drop(skip) + interleaved.take(skip)).take(20)
             }
+            rebuildDailyMix()
         }
+    }
+
+    /**
+     * Daily Mix (CEO update 2): on-device only — liked + recent + radio
+     * recommendations, reshuffled once a day so it feels new each morning
+     * but stable through the day. Empty on a fresh install.
+     */
+    private fun rebuildDailyMix() {
+        val pool = (favorites + recent + recommendations)
+            .filter { it.localUri == null && VideoId.matches(it.id) }
+            .distinctBy(Track::id)
+        if (pool.size < 4) {
+            dailyMix = pool
+            return
+        }
+        val day = java.time.LocalDate.now().toEpochDay()
+        dailyMix = pool.shuffled(kotlin.random.Random(day)).take(20)
     }
 
     fun openGroup(group: CatalogGroup) {

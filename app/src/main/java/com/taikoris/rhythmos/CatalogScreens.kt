@@ -149,7 +149,11 @@ private fun DiscoverFeed(
                 }
             }
             Spacer(Modifier.height(14.dp))
-            Text("Discover", style = MaterialTheme.typography.displaySmall)
+            Text(homeGreeting(), style = MaterialTheme.typography.displaySmall)
+            Text(
+                homeSubtitle(model),
+                style = MaterialTheme.typography.bodyMedium, color = Secondary,
+            )
             Spacer(Modifier.height(12.dp))
             if (feature != null) {
                 FeaturedAlbum(feature) { model.openGroup(feature) }
@@ -159,8 +163,14 @@ private fun DiscoverFeed(
                 for (mood in Moods) MoodChip(mood) { browse(moodSearch(mood)) }
             }
         }
+        if (model.dailyMix.isNotEmpty()) {
+            item("daily-mix") {
+                CatalogShelfRow(CatalogShelf("Daily Mix · tomar jonno", model.dailyMix), model)
+            }
+        }
         if (model.recommendations.isNotEmpty()) {
-            item("recommendations") { CatalogShelfRow(CatalogShelf("For you", model.recommendations), model) }
+            val because = model.topArtist?.let { "Because you listened to $it" } ?: "For you"
+            item("recommendations") { CatalogShelfRow(CatalogShelf(because, model.recommendations), model) }
         }
         itemsIndexed(shelves, key = { index, shelf -> "$index-${shelf.title}" }) { _, shelf ->
             CatalogShelfRow(shelf, model)
@@ -174,7 +184,7 @@ private fun DiscoverFeed(
             }
         }
         if (recent.isNotEmpty()) {
-            item { Text("Recently played", style = MaterialTheme.typography.headlineSmall,
+            item { Text("Jump back in", style = MaterialTheme.typography.headlineSmall,
                 modifier = Modifier.padding(top = 18.dp, bottom = 8.dp)) }
             itemsIndexed(recent, key = { _, track -> track.id }) { index, track ->
                 TrackRow(track, { model.play(recent, index) }, { actions(track) })
@@ -208,6 +218,28 @@ private fun FeaturedAlbum(album: CatalogGroup, open: () -> Unit) {
             }
         }
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Secondary)
+    }
+}
+
+private fun homeGreeting(): String {
+    val hour = java.time.LocalTime.now().hour
+    return when (hour) {
+        in 5..11 -> "Shuvo sokal ☀️"
+        in 12..16 -> "Shuvo dupur"
+        in 17..20 -> "Shuvo sondhya 🌆"
+        else -> "Raat-er gaan 🌙"
+    }
+}
+
+private fun homeSubtitle(model: MusicViewModel): String {
+    val hour = java.time.LocalTime.now().hour
+    val top = model.topArtist
+    return when {
+        top != null && hour >= 21 -> "Raat-e $top diye shuru koro?"
+        top != null -> "Tomar $top mix ready ache"
+        hour in 5..11 -> "Sokal-er fresh gaan diye din shuru"
+        hour >= 21 -> "Halka gaan, ghum-er age"
+        else -> "Discover — notun gaan khujo"
     }
 }
 

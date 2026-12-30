@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Handler
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -24,6 +25,11 @@ internal class AudioContinuity(private val app: RhythmosApp, private val player:
     private var bufferingSince = 0L
     private var errorRetries = 0
     private var retryItem: MediaItem? = null
+    // CEO update 1: never dead-end on an unavailable track. Remember failed
+    // ids briefly, auto-skip to the next playable song with a small toast,
+    // and only stop after several skips in a row (likely no network).
+    private val failedAt = mutableMapOf<String, Long>()
+    private var consecutiveSkips = 0
     private val review = Runnable { inspectPlayback() }
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -67,11 +73,22 @@ internal class AudioContinuity(private val app: RhythmosApp, private val player:
         val timedOut = generateSequence(error as Throwable?) { it.cause }
             .any { it.message?.contains("timeout:") == true } ||
             app.catalog.lastStreamReport().contains("timeout:")
-        if (timedOut) return
-        if (!player.playWhenReady || errorRetries >= app.catalog.cachedStreamConfig().errorRetries) return
+        if (timedOut) {
+            skipUnavailable(id)
+            return
+        }
+        if (!player.playWhenReady) return
+        if (errorRetries >= app.catalog.cachedStreamConfig().errorRetries) {
+            skipUnavailable(id)
+            return
+        }
         errorRetries += 1
         val position = player.currentPosition.coerceAtLeast(0)
         val index = player.currentMediaItemIndex
+        if (errorRetries == 1) {
+            // Auto-heal: pull the freshest client list before resolving again.
+            Thread { runCatching { app.catalog.currentStreamConfig(forceRefresh = true) } }.start()
+        }
         handler.postDelayed({
             if (closed || player.currentMediaItem != item || !player.playWhenReady) return@postDelayed
             app.catalog.forgetStream(id)
@@ -82,7 +99,33 @@ internal class AudioContinuity(private val app: RhythmosApp, private val player:
     }
 
     override fun onPlaybackStateChanged(state: Int) {
-        if (state == Player.STATE_READY) errorRetries = 0
+        if (state == Player.STATE_READY) {
+            errorRetries = 0
+            if (player.isPlaying) consecutiveSkips = 0
+        }
+    }
+
+    private fun skipUnavailable(failedId: String) {
+        if (closed || !player.playWhenReady) return
+        failedAt[failedId] = SystemClock.elapsedRealtime()
+        failedAt.entries.removeAll { SystemClock.elapsedRealtime() - it.value > 10 * 60_000L }
+        val hasNext = player.nextMediaItemIndex in 0 until player.mediaItemCount &&
+            player.nextMediaItemIndex != player.currentMediaItemIndex
+        if (!hasNext || consecutiveSkips >= 5) {
+            // Nothing playable ahead (or everything is failing): stop cleanly
+            // instead of looping; the manual retry message stays as last resort.
+            player.pause()
+            return
+        }
+        consecutiveSkips += 1
+        errorRetries = 0
+        retryItem = null
+        Toast.makeText(
+            app, "Gaan-ta unavailable — porer gaan-e gelam", Toast.LENGTH_SHORT,
+        ).show()
+        player.seekToNextMediaItem()
+        player.prepare()
+        player.play()
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
@@ -132,6 +175,8 @@ internal class AudioContinuity(private val app: RhythmosApp, private val player:
                     player.seekTo(player.currentMediaItemIndex, position)
                     player.prepare()
                     player.play()
+                } else if (id != null) {
+                    skipUnavailable(id)
                 } else {
                     player.pause()
                 }

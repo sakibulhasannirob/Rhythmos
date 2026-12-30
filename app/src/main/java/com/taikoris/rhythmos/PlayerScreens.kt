@@ -58,6 +58,7 @@ import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.RepeatOne
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Tune
@@ -497,6 +498,7 @@ internal fun TrackActions(
     onResumeDownload: () -> Unit,
     onPublishDownload: () -> Unit,
     onRadio: (() -> Unit)?,
+    onShare: () -> Unit,
     onRemove: () -> Unit,
 ) {
     ModalBottomSheet(
@@ -558,6 +560,7 @@ internal fun TrackActions(
                 if (favorite) "Remove from liked" else "Add to liked",
             ) { close(); onFavorite() }
             SheetAction(Icons.AutoMirrored.Outlined.PlaylistAdd, "Add to playlist") { close(); onAddToPlaylist() }
+            SheetAction(Icons.Outlined.Share, "Share song card") { close(); onShare() }
             if (onRemoveFromPlaylist != null) {
                 SheetAction(Icons.Outlined.DeleteOutline, "Remove from playlist") { close(); onRemoveFromPlaylist() }
             }

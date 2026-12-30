@@ -449,6 +449,7 @@ private fun MusicApp(model: MusicViewModel) {
             onResumeDownload = { withStoragePermission { model.setDownloadPaused(track, false) } },
             onPublishDownload = { withStoragePermission { model.publishDownload(track) } },
             onRadio = if (track.localUri == null) ({ model.startRadio(track) }) else null,
+            onShare = { ShareCard.share(activity, track) },
             onRemove = { model.removeDownload(track) },
         )
     }
