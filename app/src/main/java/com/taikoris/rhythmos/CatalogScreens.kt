@@ -165,7 +165,7 @@ private fun DiscoverFeed(
         }
         if (model.dailyMix.isNotEmpty()) {
             item("daily-mix") {
-                CatalogShelfRow(CatalogShelf("Daily Mix · tomar jonno", model.dailyMix), model)
+                CatalogShelfRow(CatalogShelf("Daily Mix · Made for you", model.dailyMix), model)
             }
         }
         if (model.recommendations.isNotEmpty()) {
@@ -224,10 +224,10 @@ private fun FeaturedAlbum(album: CatalogGroup, open: () -> Unit) {
 private fun homeGreeting(): String {
     val hour = java.time.LocalTime.now().hour
     return when (hour) {
-        in 5..11 -> "Shuvo sokal ☀️"
-        in 12..16 -> "Shuvo dupur"
-        in 17..20 -> "Shuvo sondhya 🌆"
-        else -> "Raat-er gaan 🌙"
+        in 5..11 -> "Good morning"
+        in 12..16 -> "Good afternoon"
+        in 17..20 -> "Good evening"
+        else -> "Late-night listening"
     }
 }
 
@@ -235,11 +235,11 @@ private fun homeSubtitle(model: MusicViewModel): String {
     val hour = java.time.LocalTime.now().hour
     val top = model.topArtist
     return when {
-        top != null && hour >= 21 -> "Raat-e $top diye shuru koro?"
-        top != null -> "Tomar $top mix ready ache"
-        hour in 5..11 -> "Sokal-er fresh gaan diye din shuru"
-        hour >= 21 -> "Halka gaan, ghum-er age"
-        else -> "Discover — notun gaan khujo"
+        top != null && hour >= 21 -> "Start your night with $top"
+        top != null -> "Your $top mix is ready"
+        hour in 5..11 -> "Start your day with something fresh"
+        hour >= 21 -> "Wind down before bed"
+        else -> "Discover something new"
     }
 }
 
