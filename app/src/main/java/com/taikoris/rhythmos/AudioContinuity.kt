@@ -121,7 +121,7 @@ internal class AudioContinuity(private val app: RhythmosApp, private val player:
         errorRetries = 0
         retryItem = null
         Toast.makeText(
-            app, "Gaan-ta unavailable — porer gaan-e gelam", Toast.LENGTH_SHORT,
+            app, "That track is unavailable — playing the next one", Toast.LENGTH_SHORT,
         ).show()
         player.seekToNextMediaItem()
         player.prepare()
