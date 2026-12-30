@@ -5,66 +5,65 @@
   </picture>
 </h1>
 
-<p align="center">An open-source Android music player by TAIKORIS with background playback, offline listening, and song identification.</p>
+<p align="center"><strong>Free music. No ads. No paywall.</strong><br>
+Ekta free Android music player — background play, offline download, lyrics, ar gaan chinhe fela, sob ek app-e.</p>
 
 <p align="center">
-  <a href="https://github.com/taikoris/Rhythmos/releases/latest/download/Rhythmos.apk"><strong>Download APK</strong></a>
-  &nbsp;·&nbsp;
-  <a href="https://github.com/taikoris/Rhythmos/releases/latest">Release notes</a>
+  <a href="https://github.com/sakibulhasannirob/Rhythmos/releases/latest/download/Rhythmos.apk">
+    <img src="https://img.shields.io/badge/⬇_Download_APK-Free-ffc17a?style=for-the-badge&labelColor=252831" alt="Download Rhythmos APK">
+  </a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/taikoris/Rhythmos/releases/latest"><img src="https://img.shields.io/github/v/release/taikoris/Rhythmos?label=Latest%20release&amp;style=flat-square&amp;labelColor=252831&amp;color=ffc17a" alt="Latest Rhythmos release"></a>
-  <a href="https://github.com/taikoris/Rhythmos/releases"><img src="https://img.shields.io/github/downloads/taikoris/Rhythmos/Rhythmos.apk?displayAssetName=false&amp;label=APK%20downloads&amp;style=flat-square&amp;labelColor=252831&amp;color=ffc17a" alt="Total Rhythmos APK downloads on GitHub"></a>
+  <a href="https://github.com/sakibulhasannirob/Rhythmos/releases/latest"><img src="https://img.shields.io/github/v/release/sakibulhasannirob/Rhythmos?label=Latest&style=flat-square&labelColor=252831&color=ffc17a" alt="Latest release"></a>
+  <a href="https://github.com/sakibulhasannirob/Rhythmos/releases"><img src="https://img.shields.io/github/downloads/sakibulhasannirob/Rhythmos/total?label=Downloads&style=flat-square&labelColor=252831&color=ffc17a" alt="Downloads"></a>
+  <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&labelColor=252831" alt="Android 8.0+">
+  <img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square&labelColor=252831" alt="GPL-3.0">
 </p>
 
-## Install and update
+---
 
-Rhythmos runs on **Android 8.0 and newer**. Open the downloaded APK in Android's installer. Rhythmos shows a pop-up when it finds a new release while open and can send an Android notification in the background. Use **Settings → App updates** to check manually or enable auto-download on unmetered connections. Rhythmos verifies the APK before opening the installer.
+## ✨ Keno Rhythmos? / Why Rhythmos?
 
-The download badge totals downloads of **Rhythmos.apk** across GitHub Releases. Repeat downloads and updates can increase the count. The badge reads public release statistics and requires no in-app tracking.
+| | Feature |
+|---|---|
+| 🎵 | **Background play** — screen off koreo gaan cholbe, notification + lock-screen control |
+| 🔍 | **Smart search** — singer-er nam, topic ("football songs"), vul spelling — sob-e result |
+| ♾️ | **Autoplay** — ek gaan shesh hole porer-ta nijei, ager gaan ghure ashbe na |
+| 🏠 | **Home tomake chene** — sokal/raat onujayi greeting, **Daily Mix** tomar shona gaan theke |
+| 🚫 | **Unavailable-proof** — gaan atke gele nijei thik kore / porer gaan-e chole jay, error-e theme thake na |
+| 📥 | **Offline download** — gaan save kore net charai shono, Smart Downloads shoho |
+| 🎤 | **Synced lyrics** — Spotify-style, line tap korlei seek |
+| 🎧 | **Song identify** — Shazam-style, ashepasher gaan chinhe fele |
+| 🔀 | **Playlist transfer** — Spotify / YouTube Music theke playlist niye asho |
+| 🎨 | **Themes + HD artwork** — nijer moto sajao, clear cover photo |
+| 📤 | **Share card** — gaan share korle sundor card, bondhu tap korlei app-e khulbe |
 
-## Playback and library
+## 📱 Install (1 minute)
 
-- **Discover and search** YouTube Music charts, playlists, releases, and public YouTube videos. **For you** mixes songs based on recent plays and likes. Search by title or artist, filter by media type, or paste a YouTube link.
-- **Play in the background** with Android notification and lock-screen controls. Switch between Audio and Video from Now Playing, change speed from 0.5× to 2×, or set a sleep timer for 1 to 180 minutes. Rhythmos remembers your playback position and speed.
-- **Manage the queue** by reordering songs, removing played tracks, shuffling upcoming tracks, or saving the queue as a playlist. Rhythmos fetches additional playlist pages near the end. Turn on **Autoplay related songs** or start song radio to keep listening.
-- **Tune streaming** with Standard, Adaptive, or Data Saver audio quality. Rhythmos preloads the next track when bandwidth allows.
-- **Follow lyrics and captions** in Now Playing. Tap a timestamped line to seek, or open **Captions** for the video's YouTube transcript when available. Rhythmos caches lyrics and captions it has loaded. [LRCLIB](https://lrclib.net)
-- **Listen offline** by downloading tracks or entire playlists. **Library → Downloads** shows transfer speed, time remaining, and pause or resume controls. Completed songs are saved as `.m4a` files in **Downloads/Rhythmos**. Enable **Wi-Fi-only downloads** to wait for an unmetered connection, or import your own audio under **Library → On this device**.
+1. Uporer **Download APK** button-e tap koro
+2. Download shesh hole APK file-ta khulo
+3. Android "unknown app" bolle **Allow** dao (eta normal — Play Store-er baire theke install hocche)
+4. Open koro, gaan chalao 🎶
 
-## Identify music
+> Update ashle app nijei janabe — **Settings → App updates** thekeo check kora jay.
 
-Open **Identify → Listen** to match music with Shazam without an API key. **Auto Identify** listens in the background until you tap **Stop**. On Android 10 and newer, **Identify device audio** can listen to audio from an app that allows capture. The launcher shortcut, widget, and Quick Settings tile open Identify.
+## 👥 Credits
 
-Rhythmos generates an audio fingerprint on your device and sends it via an unofficial Shazam interface. AudD is available as an optional provider with your own API token. You can retry or delete a saved clip after a failed connection, and star, share, or search for matches from your local history. [Shazam](https://www.shazam.com/) · [AudD](https://audd.io/)
+- **Sakibul Hasan Nirob (Heisenberg)** — original idea · co-founder 🇧🇩
+- **FarhanZihadi** — lead developer, core development & maintenance ([GitHub](https://github.com/FarhanZihadi))
+- **TAIKORIS** — publishes Rhythmos ([GitHub](https://github.com/taikoris))
 
-## Build from source
+## 🛠️ Build from source
 
-Use **JDK 17**, Android SDK Platform **36**, and Android SDK Build-Tools **36.0.0**. Set `ANDROID_HOME` to your SDK path or select the SDK in Android Studio.
+JDK 17 + Android SDK 36:
 
 ```sh
 ./gradlew :app:assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-<details>
-<summary>Package and publish a signed release</summary>
+## 📜 License
 
-Export `RHYTHMOS_RELEASE_KEYSTORE`, `RHYTHMOS_RELEASE_KEY_ALIAS`, `RHYTHMOS_RELEASE_STORE_PASSWORD`, and `RHYTHMOS_RELEASE_KEY_PASSWORD`, then run `bash scripts/package-release.sh`. The script checks alignment and verifies the signature before writing `Rhythmos.apk`. Set `RHYTHMOS_EXPECTED_SIGNER_SHA256` to check the signing certificate against a previous release.
+**GNU General Public License v3.0** — see [LICENSE](LICENSE). Bundles [zemer-cipher](https://github.com/ZemerTeam/zemer-cipher) (GPL-3.0) for YouTube deciphering/PoToken; its license is in [licenses/](licenses). Music catalog depends on what YouTube serves guest clients in your region.
 
-Increase `versionCode`, publish a stable GitHub release with a matching `vX.Y.Z` tag, and attach the signed `Rhythmos.apk`. Keep the package ID and signing certificate for in-place Android updates. Rhythmos checks the asset digest from the release feed.
-
-</details>
-
-## Credits
-
-- **TAIKORIS** publishes Rhythmos. [TAIKORIS on GitHub](https://github.com/taikoris)
-- **FarhanZihadi** leads core development and maintenance. [GitHub](https://github.com/FarhanZihadi) · [Facebook](https://www.facebook.com/Farhan.Zihadi) · [Instagram](https://www.instagram.com/farhan.zihadi)
-- **Sakibul Hasan Nirob (Heisenberg)** contributed the original idea.
-
-Rhythmos uses Jetpack Media3 for playback and downloads. The music catalog depends on what YouTube serves to guest clients in your region. The app credits ytm-rs and Brave Shields as design references and includes the Instrument Sans and ShazamIO license notices. [Jetpack Media3](https://developer.android.com/media/media3) · [ytm-rs](https://github.com/grapedjuice/ytm-rs) · [Brave Shields](https://github.com/brave/adblock-rust) · [License notices](licenses)
-
-## License
-
-This fork is distributed under the **GNU General Public License v3.0** (see [LICENSE](LICENSE)), because it bundles [zemer-cipher](https://github.com/ZemerTeam/zemer-cipher) by ZemerTeam (GPL-3.0, pinned commit `792714e`) for YouTube signature/n deciphering and BotGuard PoToken generation. Its license text is in [licenses/zemer-cipher-GPL-3.0.txt](licenses/zemer-cipher-GPL-3.0.txt). Existing credits above (TAIKORIS, FarhanZihadi as lead developer, Sakibul Hasan Nirob for the original idea) remain unchanged.
+<p align="center"><strong>Valo lagle ⭐ star dao ar bondhuder share koro — etai amader marketing!</strong></p>
