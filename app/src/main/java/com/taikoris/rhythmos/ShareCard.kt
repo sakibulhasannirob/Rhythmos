@@ -45,8 +45,8 @@ internal object ShareCard {
             val file = runCatching { renderCard(appContext, track) }.getOrNull()
             Handler(Looper.getMainLooper()).post {
                 val text = "🎵 ${track.title} — ${track.artist}\n" +
-                    "Shono Rhythmos-e (free): ${deepLink(track)}\n" +
-                    "App na thakle ekhane theke nao: $RELEASE_URL"
+                    "Listen on Rhythmos (free): ${deepLink(track)}\n" +
+                    "Get the app: $RELEASE_URL"
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     if (file != null) {
                         type = "image/png"
@@ -68,7 +68,7 @@ internal object ShareCard {
                         },
                     )
                 }.onFailure {
-                    Toast.makeText(appContext, "Share kora gelo na", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(appContext, "Couldn't share this track", Toast.LENGTH_SHORT).show()
                 }
             }
         }
