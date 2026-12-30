@@ -120,12 +120,12 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
     var discoverError by mutableStateOf(false)
         private set
     var recommendations by mutableStateOf<List<Track>>(emptyList())
+        private set
     var dailyMix by mutableStateOf<List<Track>>(emptyList())
         private set
     val topArtist: String?
         get() = (recent + favorites).groupingBy { it.artist }.eachCount()
             .maxByOrNull { it.value }?.key
-        private set
     var catalogGroup by mutableStateOf<CatalogGroup?>(null)
         private set
     var groupTracks by mutableStateOf<List<Track>>(emptyList())
