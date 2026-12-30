@@ -75,22 +75,32 @@ internal fun SettingsScreen(model: MusicViewModel, open: (SettingsPage) -> Unit,
         }
         SettingsSection("YouTube account (optional)") {
             val context = androidx.compose.ui.platform.LocalContext.current
-            var loggedIn by androidx.compose.runtime.remember {
-                mutableStateOf(YouTubeLogin.isLoggedIn(context))
+            // Re-read the real session every time Settings is shown, so
+            // the status can never go stale after sign-in or sign-out.
+            var refresh by androidx.compose.runtime.remember { mutableStateOf(0) }
+            androidx.compose.runtime.LaunchedEffect(Unit) { refresh++ }
+            val status = androidx.compose.runtime.remember(refresh) {
+                YouTubeLogin.status(context)
             }
-            if (loggedIn) {
+            if (status.signedIn) {
                 SettingsLink(
                     Icons.Outlined.AccountCircle, "Signed in",
-                    "Used only when a song is refused anonymously. Tap to log out.",
+                    status.detail() +
+                        ". Used only when a song is refused anonymously.",
+                ) { }
+                SettingsDivider()
+                SettingsLink(
+                    Icons.Outlined.AccountCircle, "Sign out",
+                    "Clears the YouTube session from this phone.",
                 ) {
                     YouTubeLogin.logout(context)
-                    loggedIn = false
+                    refresh++
                 }
             } else {
                 SettingsLink(
                     Icons.Outlined.AccountCircle, "Sign in (optional)",
-                    "Helps some refused songs. Not a permanent fix; " +
-                        "cookies stay on this phone.",
+                    "Not signed in. Helps some refused songs; not a " +
+                        "permanent fix, and cookies stay on this phone.",
                 ) { open(SettingsPage.YouTubeLogin) }
             }
         }
