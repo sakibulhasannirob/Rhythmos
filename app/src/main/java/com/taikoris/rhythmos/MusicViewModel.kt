@@ -1010,13 +1010,29 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
             speed = player.playbackParameters.speed,
             error = error?.let(::playbackError),
             sourceLabel = track?.let { app.catalog.sourceLabel(it.id) },
-            viewsLabel = track?.let { app.catalog.viewCountLabel(it.id) },
+            viewsLabel = track?.let { app.catalog.statsLabel(it.id) },
         )
         if (player.isPlaying && track != null && recent.firstOrNull()?.id != track.id) {
             recent = (listOf(track) + recent.filterNot { it.id == track.id }).take(30)
             library.save("recent", recent)
         }
+        // Fetch the original video's like count once per track, then
+        // refresh the stats line if this track is still playing.
+        if (track != null && track.localUri == null &&
+            !app.catalog.hasLikeCount(track.id) && likeFetchAttempted.add(track.id)
+        ) {
+            viewModelScope.launch(Dispatchers.IO) {
+                app.catalog.fetchLikeCount(track.id)
+                withContext(Dispatchers.Main) {
+                    if (playback.track?.id == track.id) {
+                        playback = playback.copy(viewsLabel = app.catalog.statsLabel(track.id))
+                    }
+                }
+            }
+        }
     }
+
+    private val likeFetchAttempted = mutableSetOf<String>()
 
     private fun playbackError(error: PlaybackException): String {
         return if (error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) {

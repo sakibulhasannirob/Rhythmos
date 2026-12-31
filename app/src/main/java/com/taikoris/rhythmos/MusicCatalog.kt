@@ -84,14 +84,41 @@ internal class MusicCatalog(private val appContext: Context? = null) {
     /** Real YouTube view count per track id, from videoDetails when the
      *  player response carried it. Absent = unknown, shown as nothing. */
     private val viewCounts = ConcurrentHashMap<String, Long>()
-    fun viewCountLabel(id: String): String? = viewCounts[id]?.let { count ->
-        val compact = when {
-            count >= 1_000_000_000 -> trimZero(count / 1e9) + "B"
-            count >= 1_000_000 -> trimZero(count / 1e6) + "M"
-            count >= 1_000 -> trimZero(count / 1e3) + "K"
-            else -> count.toString()
+    private val likeCounts = ConcurrentHashMap<String, Long>()
+    fun hasLikeCount(id: String): Boolean = likeCounts.containsKey(id)
+
+    /** "460M views · 730K likes" — only the parts YouTube actually gave. */
+    fun statsLabel(id: String): String? {
+        val parts = listOfNotNull(
+            viewCounts[id]?.let { compactCount(it) + " views" },
+            likeCounts[id]?.let { compactCount(it) + " likes" },
+        )
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    }
+
+    private fun compactCount(count: Long): String = when {
+        count >= 1_000_000_000 -> trimZero(count / 1e9) + "B"
+        count >= 1_000_000 -> trimZero(count / 1e6) + "M"
+        count >= 1_000 -> trimZero(count / 1e3) + "K"
+        else -> count.toString()
+    }
+
+    /**
+     * Like count from the original video's Innertube "next" response
+     * (the like button's accessibility label carries the exact count).
+     * Best-effort: any failure simply leaves likes hidden.
+     */
+    fun fetchLikeCount(id: String) {
+        if (likeCounts.containsKey(id)) return
+        runCatching {
+            val response = webCall(
+                VIDEO_ORIGIN, "next",
+                JSONObject().put("videoId", id),
+            )
+            val match = LIKE_LABEL.find(response.toString())
+            match?.groupValues?.get(1)?.replace(",", "")?.toLongOrNull()
+                ?.takeIf { it > 0 }?.let { likeCounts[id] = it }
         }
-        "$compact views"
     }
     private fun trimZero(value: Double): String =
         if (value >= 100) value.toLong().toString()
@@ -1040,6 +1067,7 @@ internal class MusicCatalog(private val appContext: Context? = null) {
     companion object {
         /** Whole resolve (ladder + PoToken + account + JioSaavn) budget. */
         const val RESOLVE_BUDGET_MS = 50_000L
+        val LIKE_LABEL = Regex("""like this video along with ([0-9,]+) other people""")
         /** Anonymous ladder cap; fallbacks get the rest, guaranteed. */
         const val LADDER_BUDGET_MS = 14_000L
         const val JIOSAAVN_RESERVE_MS = 8_000L
