@@ -13,8 +13,8 @@ android {
         applicationId = "com.taikoris.rhythmos"
         minSdk = 26
         targetSdk = 36
-        versionCode = 49
-        versionName = "2.8.5"
+        versionCode = 50
+        versionName = "2.8.6"
     }
 
     val keystorePath = System.getenv("RHYTHMOS_KEYSTORE")
@@ -67,6 +67,7 @@ dependencies {
     implementation("com.github.ZemerTeam:zemer-cipher:792714e")
     // zemer-cipher logs through Timber (compileOnly there, needed at runtime).
     implementation("com.jakewharton.timber:timber:5.0.1")
+    testImplementation("junit:junit:4.13.2")
 }
 
 // v2.5.9 resolve-timeout fix

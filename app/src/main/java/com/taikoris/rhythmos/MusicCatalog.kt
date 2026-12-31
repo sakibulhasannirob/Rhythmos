@@ -4,7 +4,9 @@ import android.content.Context
 import android.net.Uri
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -43,37 +45,67 @@ internal class MusicCatalog(private val appContext: Context? = null) {
      *  the next resolve so retries rotate clients instead of re-asking the
      *  same gated client forever. */
     private val excludedClients = ConcurrentHashMap<String, Pair<String, Long>>()
+    /** Most recently finished resolve's diagnostics, for error messages. */
     @Volatile private var lastReport = ""
     fun lastStreamReport(): String = lastReport
     private fun dedupeReport(report: String): String =
         report.split(' ').filter { it.isNotBlank() }.distinct().joinToString(" ")
-    /** Hard deadline for the current resolve; every pass checks it so a
-     *  hung client/PoToken mint can never spin forever. */
-    @Volatile private var resolveDeadlineMs = 0L
-    /** Ladder-only deadline, well inside the overall budget, so the
-     *  PoToken / YouTube / JioSaavn fallbacks always get their turn. */
-    @Volatile private var ladderDeadlineMs = 0L
-    private fun remainingMs(): Long =
-        if (resolveDeadlineMs == 0L) Long.MAX_VALUE
-        else resolveDeadlineMs - System.currentTimeMillis()
-    private fun ladderRemainingMs(): Long =
-        if (ladderDeadlineMs == 0L) remainingMs()
-        else minOf(remainingMs(), ladderDeadlineMs - System.currentTimeMillis())
-    private fun checkDeadline(stage: String) {
-        if (remainingMs() <= 0) throw IOException("timeout:$stage")
+
+    /**
+     * Per-resolve state (H2): hard deadline, ladder-only deadline (well
+     * inside the overall budget, so the PoToken / YouTube / JioSaavn
+     * fallbacks always get their turn) and the diagnostics report.
+     * Held in a ThreadLocal because resolves are synchronous on the
+     * calling thread: concurrent resolves (preload, downloads, video)
+     * each see only their own deadlines and report, and search/radio on
+     * other threads have no context at all, so they can never inherit a
+     * playback deadline. The old process-global fields let concurrent
+     * resolves overwrite and reset each other's budgets.
+     */
+    private class ResolveContext(startedAt: Long) {
+        var deadlineMs: Long = startedAt + RESOLVE_BUDGET_MS
+        var ladderDeadlineMs: Long = startedAt + LADDER_BUDGET_MS
+        var report: String = ""
     }
+    private val resolveContext = ThreadLocal<ResolveContext?>()
+    private fun remainingMs(): Long {
+        val context = resolveContext.get() ?: return Long.MAX_VALUE
+        return CoreLogic.remainingMs(context.deadlineMs, System.currentTimeMillis())
+    }
+    private fun ladderRemainingMs(): Long {
+        val context = resolveContext.get() ?: return Long.MAX_VALUE
+        return minOf(
+            remainingMs(),
+            CoreLogic.remainingMs(context.ladderDeadlineMs, System.currentTimeMillis()),
+        )
+    }
+    private fun appendReport(token: String) {
+        val context = resolveContext.get() ?: return
+        context.report = dedupeReport(context.report + " " + token)
+    }
+    /** Single-flight resolves per track id (H2/H3): a second caller for
+     *  the same track waits for the in-flight resolve instead of starting
+     *  a duplicate ladder pass. */
+    private val inFlight = ConcurrentHashMap<String, Pair<Thread, CompletableFuture<Streams>>>()
+    fun isResolving(id: String): Boolean = inFlight.containsKey(id)
     /** Run a blocking library call (BotGuard WebView mint, decipher) with
      *  a hard timeout on a daemon thread; a hung WebView leaks that thread
      *  but can no longer hang playback. */
     private fun <T> bounded(ms: Long, block: () -> T): T? {
         val budget = minOf(ms, remainingMs())
         if (budget <= 0) return null
-        val future = Executors.newSingleThreadExecutor { r ->
+        val executor = Executors.newSingleThreadExecutor { r ->
             Thread(r, "rhythmos-bounded").apply { isDaemon = true }
-        }.submit<T> { block() }
+        }
+        val future = executor.submit<T> { block() }
         return try { future.get(budget, TimeUnit.MILLISECONDS) }
         catch (_: TimeoutException) { future.cancel(true); null }
         catch (_: Exception) { null }
+        finally {
+            // H1: the old code never shut the executor down, leaking one
+            // live thread per call (~10-15 per PoToken pass).
+            executor.shutdownNow()
+        }
     }
 
     /** Playback source per track id, for the Now Playing label. */
@@ -348,9 +380,9 @@ internal class MusicCatalog(private val appContext: Context? = null) {
     ): Uri {
         // Overall watchdog: resolve + fallback must surface play or error
         // within the deadline, never an endless spinner.
-        val startedAt = System.currentTimeMillis()
-        resolveDeadlineMs = startedAt + RESOLVE_BUDGET_MS
-        ladderDeadlineMs = startedAt + LADDER_BUDGET_MS
+        val existing = resolveContext.get()
+        val context = existing ?: ResolveContext(System.currentTimeMillis())
+            .also { resolveContext.set(it) }
         try {
         val youtube = runCatching { resolve(id) }.getOrNull()
         val audio = youtube?.let { if (lowBandwidth) it.lowAudio ?: it.audio else it.audio }
@@ -372,39 +404,44 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         // everything except that reserve, enforced by shrinking the
         // deadline it (and its nested ladder) can see.
         if (!title.isNullOrBlank() && !artist.isNullOrBlank() && remainingMs() > 10_000) {
-            val overallDeadline = resolveDeadlineMs
-            resolveDeadlineMs = overallDeadline - JIOSAAVN_RESERVE_MS
+            val overallDeadline = context.deadlineMs
+            context.deadlineMs = overallDeadline - JIOSAAVN_RESERVE_MS
             val yt = try {
                 runCatching { youTubeFallback(id, title, artist, lowBandwidth) }.getOrNull()
             } finally {
-                resolveDeadlineMs = overallDeadline
-                ladderDeadlineMs = 0L
+                context.deadlineMs = overallDeadline
+                context.ladderDeadlineMs = overallDeadline
             }
             if (yt != null) {
                 sourceLabels[id] = yt.third
                 sourceUserAgents[id] = yt.second
-                lastReport = dedupeReport(lastReport + " YouTube:OK")
+                appendReport("YouTube:OK")
                 return yt.first
             }
-            lastReport = dedupeReport(lastReport + " YouTube:nomatch")
+            appendReport("YouTube:nomatch")
         }
-        // Last resort is JioSaavn, strict title+artist match only.
-        if (!title.isNullOrBlank() && !artist.isNullOrBlank() && remainingMs() > 1_500) {
-            JioSaavnFallback.resolve(title, artist, lowBandwidth)?.let { (uri, kbps) ->
+        // Last resort is JioSaavn, strict title+artist match only. Only
+        // entered with enough budget left, and it enforces this same
+        // deadline internally (H3) instead of running minutes past it.
+        if (!title.isNullOrBlank() && !artist.isNullOrBlank() &&
+            CoreLogic.jioSaavnAllowed(remainingMs())) {
+            JioSaavnFallback.resolve(
+                title, artist, lowBandwidth, deadlineMs = context.deadlineMs,
+            )?.let { (uri, kbps) ->
                 sourceLabels[id] = "${JioSaavnFallback.SOURCE_LABEL} · $kbps kbps"
                 sourceUserAgents[id] = JioSaavnFallback.USER_AGENT
-                lastReport = dedupeReport(lastReport + " JioSaavn:OK")
+                appendReport("JioSaavn:OK")
                 return uri
             }
-            lastReport = dedupeReport(lastReport + " JioSaavn:nomatch")
+            appendReport("JioSaavn:nomatch")
         }
-        if (remainingMs() <= 0) {
-            lastReport = dedupeReport(lastReport + " timeout:resolve")
-        }
+        if (remainingMs() <= 0) appendReport("timeout:resolve")
         throw IOException("YouTube did not offer an audio stream.")
         } finally {
-            resolveDeadlineMs = 0L
-            ladderDeadlineMs = 0L
+            if (existing == null) {
+                lastReport = context.report
+                resolveContext.remove()
+            }
         }
     }
 
@@ -449,8 +486,10 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         var bestRank = -1.0
         for ((candidate, score) in candidates) {
             if (remainingMs() <= 6_000) break
-            ladderDeadlineMs = minOf(resolveDeadlineMs - 8_000,
-                System.currentTimeMillis() + 10_000)
+            resolveContext.get()?.let { context ->
+                context.ladderDeadlineMs = minOf(context.deadlineMs - 8_000,
+                    System.currentTimeMillis() + 10_000)
+            }
             val resolved = runCatching { resolve(candidate.id) }.getOrNull() ?: continue
             val audio = (if (lowBandwidth) resolved.lowAudio ?: resolved.audio else resolved.audio)
                 ?: continue
@@ -513,10 +552,57 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         val now = System.currentTimeMillis()
         // No ConcurrentHashMap.compute: it locks the bin for the whole
         // network resolve and can stall unrelated lookups behind a hang.
-        val result = streams[id]?.takeIf { it.expiresAt > now }
-            ?: readStreams(id, now).also { streams[id] = it }
-        if (streams.size > 128) streams.entries.removeIf { it.value.expiresAt <= now }
-        return result
+        streams[id]?.takeIf { it.expiresAt > now }?.let { return it }
+        // Single-flight (H2): concurrent callers for the same track
+        // (playback + preload + download + watchdog retry) share one
+        // ladder pass instead of racing duplicate resolves.
+        val future = CompletableFuture<Streams>()
+        val owner = Thread.currentThread() to future
+        val existing = inFlight.putIfAbsent(id, owner)
+        if (existing != null) {
+            if (existing.first === Thread.currentThread()) {
+                // Re-entrant call on the owning thread: resolve directly
+                // rather than deadlock waiting for ourselves.
+                return readStreams(id, now).also { streams[id] = it }
+            }
+            val waitMs = remainingMs().let {
+                if (it == Long.MAX_VALUE) RESOLVE_BUDGET_MS else it.coerceAtLeast(1)
+            }
+            return try {
+                existing.second.get(waitMs, TimeUnit.MILLISECONDS)
+            } catch (_: TimeoutException) {
+                throw IOException("timeout:resolve-wait")
+            } catch (error: ExecutionException) {
+                throw error.cause as? IOException
+                    ?: IOException("YouTube is unable to play this video.")
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IOException("timeout:resolve-wait")
+            }
+        }
+        // Direct callers (video, transcripts, linked search) get their own
+        // bounded context; nested calls reuse the caller's.
+        val existingContext = resolveContext.get()
+        val context = existingContext ?: ResolveContext(now)
+            .also { resolveContext.set(it) }
+        try {
+            val result = streams[id]?.takeIf { it.expiresAt > System.currentTimeMillis() }
+                ?: readStreams(id, now).also { streams[id] = it }
+            if (streams.size > 128) {
+                streams.entries.removeIf { it.value.expiresAt <= System.currentTimeMillis() }
+            }
+            future.complete(result)
+            return result
+        } catch (error: Throwable) {
+            future.completeExceptionally(error)
+            throw error
+        } finally {
+            inFlight.remove(id, owner)
+            if (existingContext == null) {
+                lastReport = context.report
+                resolveContext.remove()
+            }
+        }
     }
 
     /** Last known config without any network fetch (safe on the main thread). */
@@ -581,9 +667,8 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         var chosenFormat: AudioFormat? = null
         var fallbackKey: String? = null
         var lastReason: String? = null
-        if (ladderDeadlineMs == 0L) {
-            ladderDeadlineMs = System.currentTimeMillis() + LADDER_BUDGET_MS
-        }
+        // resolve() guarantees a context on this thread; its ladder
+        // deadline was set when the context was created.
         fun attempt(spec: StreamClient, visitorData: String, regionOverride: String?): Boolean {
             // Returns true when a probe-passing stream was chosen.
             val version = if (spec.version == "web") {
@@ -625,6 +710,7 @@ internal class MusicCatalog(private val appContext: Context? = null) {
             // try this client's next format instead of rejecting the
             // whole client and falling to a worse source.
             for (format in formats.take(4)) {
+                if (ladderRemainingMs() <= 1_500) break
                 if (!config.probeStreams ||
                     probeStream(format.uri, spec.userAgent, format.contentLength)) {
                     report(spec.name + ":OK")
@@ -673,8 +759,10 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         // route Metrolist/zemer-app use; it runs before the account pass and
         // the JioSaavn fallback.
         if (chosen == null && remainingMs() > 6_000) {
-            ladderDeadlineMs = minOf(resolveDeadlineMs - 4_000,
-                System.currentTimeMillis() + 14_000)
+            resolveContext.get()?.let { context ->
+                context.ladderDeadlineMs = minOf(context.deadlineMs - 4_000,
+                    System.currentTimeMillis() + 14_000)
+            }
             val pot = runCatching { webRemixPoTokenPass(id, visitor, config) }.getOrNull()
             if (pot != null) {
                 report("WEB_REMIX(pot):" + pot.second)
@@ -692,8 +780,10 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         // refused. A signed-in WEB_REMIX request clears LOGIN_REQUIRED /
         // age gates for some tracks; it does not lift PO-token caps.
         if (chosen == null && remainingMs() > 3_000) {
-            ladderDeadlineMs = minOf(resolveDeadlineMs - 2_000,
-                System.currentTimeMillis() + 6_000)
+            resolveContext.get()?.let { context ->
+                context.ladderDeadlineMs = minOf(context.deadlineMs - 2_000,
+                    System.currentTimeMillis() + 6_000)
+            }
             val cookies = appContext?.let(YouTubeLogin::cookies)
             if (cookies != null) {
                 val web = webClient(MUSIC_ORIGIN)
@@ -721,7 +811,8 @@ internal class MusicCatalog(private val appContext: Context? = null) {
                 }
             }
         }
-        lastReport = reportTokens.joinToString(" ")
+        // Merge into this resolve's report (never another resolve's).
+        reportTokens.forEach(::appendReport)
         // A probe-failed fallback is NOT success: returning it made
         // ExoPlayer die on the capped URL and starved the YouTube /
         // JioSaavn fallbacks, which only run when resolve throws.
@@ -914,12 +1005,18 @@ internal class MusicCatalog(private val appContext: Context? = null) {
      */
     private fun probeStream(uri: Uri, userAgent: String, contentLength: Long = 0): Boolean {
         fun range(offset: Long): Boolean {
+            // H3: probes obey the resolve/ladder deadlines. The old fixed
+            // 4s timeout let 4 formats x 2 ranges overrun the budget by
+            // half a minute per client.
+            val timeoutMs = CoreLogic.probeTimeoutMs(remainingMs(), ladderRemainingMs())
+            if (timeoutMs < 400) return false
             val request = Request.Builder().url(uri.toString())
                 .header("User-Agent", userAgent)
                 .header("Range", "bytes=$offset-${offset + 1023}")
                 .build()
             return runCatching {
-                http.newBuilder().callTimeout(java.time.Duration.ofSeconds(4)).build()
+                http.newBuilder()
+                    .callTimeout(java.time.Duration.ofMillis(timeoutMs)).build()
                     .newCall(request).execute().use { it.code in 200..299 }
             }.getOrDefault(false)
         }
@@ -1020,7 +1117,10 @@ internal class MusicCatalog(private val appContext: Context? = null) {
     }
 
     private fun execute(request: Request): String {
-        val budget = if (ladderDeadlineMs == 0L) remainingMs()
+        // Only threads inside a resolve are budget-capped; search, radio
+        // and discover have no resolve context and keep the default
+        // timeout instead of inheriting a playback deadline (H2).
+        val budget = if (resolveContext.get() == null) Long.MAX_VALUE
             else minOf(remainingMs(), ladderRemainingMs() + 2_000)
         val client = if (budget == Long.MAX_VALUE) http else http.newBuilder()
             .callTimeout(java.time.Duration.ofMillis(budget.coerceIn(1_000, 8_000))).build()

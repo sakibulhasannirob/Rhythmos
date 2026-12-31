@@ -56,6 +56,11 @@ internal object YouTubeLogin {
     private const val KEY_COOKIES = "cookies"
     private const val KEY_SAVED_AT = "saved_at"
     private const val KEY_ACCOUNT = "account"
+    // Signed-out tombstone (H5): set synchronously on logout and only
+    // cleared by an explicit new sign-in flow. Cookie removal is async,
+    // so without this, status() -> harvest() union-merged the not-yet-
+    // cleared jar back into prefs and sign-out resurrected itself.
+    private const val KEY_SIGNED_OUT = "signed_out"
 
     private val COOKIE_URLS = listOf(
         "https://music.youtube.com",
@@ -93,6 +98,10 @@ internal object YouTubeLogin {
      * when neither source holds a valid session.
      */
     fun harvest(context: Context): String? {
+        if (!CoreLogic.harvestAllowed(
+                prefs(context).getBoolean(KEY_SIGNED_OUT, false))) {
+            return null
+        }
         val merged = LinkedHashMap<String, String>()
         merged.putAll(parse(prefs(context).getString(KEY_COOKIES, null)))
         val manager = CookieManager.getInstance()
@@ -126,17 +135,53 @@ internal object YouTubeLogin {
     fun isLoggedIn(context: Context): Boolean = status(context).signedIn
 
     fun saveAccount(context: Context, account: String) {
+        if (prefs(context).getBoolean(KEY_SIGNED_OUT, false)) return
         if (account.contains('@')) {
             prefs(context).edit().putString(KEY_ACCOUNT, account.trim()).apply()
         }
     }
 
     fun logout(context: Context) {
-        prefs(context).edit().clear().apply()
+        // Tombstone first, synchronously: any harvest racing the async
+        // cookie removal below now returns null instead of re-persisting
+        // the session being signed out of.
+        writeTombstone(context)
         val manager = CookieManager.getInstance()
-        manager.removeAllCookies(null)
-        manager.removeSessionCookies(null)
-        manager.flush()
+        manager.removeAllCookies {
+            manager.removeSessionCookies {
+                manager.flush()
+                // Re-assert after the barrier: nothing harvested in the
+                // meantime may survive sign-out.
+                writeTombstone(context)
+            }
+        }
+    }
+
+    private fun writeTombstone(context: Context) {
+        prefs(context).edit()
+            .remove(KEY_COOKIES)
+            .remove(KEY_SAVED_AT)
+            .remove(KEY_ACCOUNT)
+            .putBoolean(KEY_SIGNED_OUT, true)
+            .commit()
+    }
+
+    /**
+     * Explicit sign-in entry (H5): clears any leftover cookies behind a
+     * callback barrier first, then lifts the tombstone, then calls
+     * [ready]. Harvest stays blocked until [ready], so a previous
+     * session still draining out of the jar cannot auto-complete the
+     * new sign-in as the old account.
+     */
+    fun beginSignIn(context: Context, ready: () -> Unit) {
+        val manager = CookieManager.getInstance()
+        manager.removeAllCookies {
+            manager.removeSessionCookies {
+                manager.flush()
+                prefs(context).edit().remove(KEY_SIGNED_OUT).apply()
+                ready()
+            }
+        }
     }
 
     /** SAPISIDHASH authorization Innertube expects alongside the cookies. */
@@ -163,7 +208,13 @@ internal fun YouTubeLoginScreen(modifier: Modifier, back: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var finished by remember { mutableStateOf(false) }
+    var ready by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf("Waiting for sign-in…") }
+    LaunchedEffect(Unit) {
+        YouTubeLogin.beginSignIn(context) {
+            scope.launch { ready = true }
+        }
+    }
 
     // Single exit path: harvest the session into the shared store, then
     // return to Settings. Guarded so page callbacks, the poller and the
@@ -194,7 +245,7 @@ internal fun YouTubeLoginScreen(modifier: Modifier, back: () -> Unit) {
     }
 
     fun checkCompletion(url: String?) {
-        if (finished || !isYouTubeHost(url)) return
+        if (!ready || finished || !isYouTubeHost(url)) return
         if (YouTubeLogin.harvest(context) != null) finishWithAccountLookup()
     }
 
@@ -216,7 +267,8 @@ internal fun YouTubeLoginScreen(modifier: Modifier, back: () -> Unit) {
                     // (2FA/consent still ahead, or cookies not set yet)
                     // let the navigation proceed; the poller finishes
                     // as soon as the session appears.
-                    if (isYouTubeHost(url) && YouTubeLogin.harvest(context) != null) {
+                    if (ready && isYouTubeHost(url) &&
+                        YouTubeLogin.harvest(context) != null) {
                         finishWithAccountLookup()
                         return true
                     }
@@ -229,13 +281,19 @@ internal fun YouTubeLoginScreen(modifier: Modifier, back: () -> Unit) {
                 override fun doUpdateVisitedHistory(view: WebView?, url: String?, reload: Boolean) =
                     checkCompletion(url)
             }
-            loadUrl(
+            // Loaded only after beginSignIn's barrier (see LaunchedEffect
+            // below), so no stale session can complete sign-in by itself.
+        }
+    }
+    DisposableEffect(Unit) { onDispose { webView.destroy() } }
+    LaunchedEffect(ready) {
+        if (ready) {
+            webView.loadUrl(
                 "https://accounts.google.com/ServiceLogin?service=youtube" +
                     "&continue=https://music.youtube.com",
             )
         }
     }
-    DisposableEffect(Unit) { onDispose { webView.destroy() } }
 
     // SPA redirects and cookie writes do not always fire page callbacks,
     // so poll the shared store while the sign-in page is open.

@@ -110,6 +110,13 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
     var suggestions by mutableStateOf<List<String>>(emptyList())
         private set
     var searchCursor by mutableStateOf<SearchCursor?>(null)
+    // Auto-pagination termination (H4): every cursor already fetched and
+    // how many pages this search has loaded. A continuation token that
+    // cycles (A -> B -> A) or keeps returning only duplicates must stop,
+    // not loop requests forever.
+    private val seenSearchCursors = mutableSetOf<String>()
+    private var searchPagesFetched = 0
+    private fun cursorKey(cursor: SearchCursor) = "${cursor.music}|${cursor.videos}"
         private set
     var loadingMore by mutableStateOf(false)
         private set
@@ -268,6 +275,8 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
         }
         searchError = null
         searchCursor = null
+        seenSearchCursors.clear()
+        searchPagesFetched = 0
         loadingMore = false
         moreError = false
         searchBusy = term.isNotEmpty()
@@ -280,6 +289,8 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
             try {
                 val page = withContext(Dispatchers.IO) { app.catalog.search(term, filter) }
                 results = page.items
+                searchPagesFetched = 1
+                page.next?.let { seenSearchCursors += cursorKey(it) }
                 searchCursor = page.next
                 suggestions = suggestionJob.await()
                     .filter { !it.equals(term, ignoreCase = true) }
@@ -304,6 +315,10 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
     fun loadMoreSearch() {
         val cursor = searchCursor ?: return
         if (searchBusy || loadingMore) return
+        if (searchPagesFetched >= CoreLogic.MAX_SEARCH_PAGES) {
+            searchCursor = null
+            return
+        }
         val term = query.trim()
         val filter = searchFilter
         loadingMore = true
@@ -311,8 +326,19 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
         queryJob = viewModelScope.launch {
             try {
                 val page = withContext(Dispatchers.IO) { app.catalog.search(term, filter, cursor) }
-                results = (results + page.items).distinctBy(CatalogItem::catalogKey)
-                searchCursor = page.next?.takeIf { it != cursor }
+                val merged = (results + page.items).distinctBy(CatalogItem::catalogKey)
+                val newItems = merged.size - results.size
+                results = merged
+                searchPagesFetched++
+                val nextKey = page.next?.let(::cursorKey)
+                searchCursor = if (
+                    CoreLogic.nextSearchCursor(
+                        seenSearchCursors, searchPagesFetched, newItems, nextKey,
+                    ) != null
+                ) {
+                    seenSearchCursors += nextKey!!
+                    page.next
+                } else null
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -685,19 +711,23 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
         val now = SystemClock.elapsedRealtime()
         val playing = player.isPlaying
         val speed = player.playbackParameters.speed
+        // Capped extrapolation (U3): never more than 250 ms from the
+        // player's own reported position and never past the duration.
+        // The old 750 ms tolerance let the lyrics highlight run visibly
+        // ahead of the audio before snapping back.
         val extrapolated = if (anchorPlaying) {
-            anchorPosition + ((now - anchorTime) * anchorSpeed).toLong()
-        } else anchorPosition
-        if (!playing || speed != anchorSpeed || anchorTime == 0L ||
-            kotlin.math.abs(reported - extrapolated) > 750
-        ) {
+            CoreLogic.extrapolatedPosition(
+                anchorPosition, anchorTime, now, anchorSpeed, reported, duration(),
+            )
+        } else null
+        if (!playing || speed != anchorSpeed || extrapolated == null) {
             anchorPosition = reported
             anchorTime = now
             anchorSpeed = speed
             anchorPlaying = playing
             return reported
         }
-        return extrapolated.coerceAtLeast(0)
+        return extrapolated
     }
     fun duration(): Long = controller?.knownTrackDuration() ?: 0
     fun seekTo(position: Long) {
@@ -711,12 +741,21 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
     var lyricsOffsetRevision by mutableIntStateOf(0)
         private set
 
-    fun lyricsOffsetMs(trackId: String): Long =
-        lyricsPrefs.getLong("offset_$trackId", 0L)
+    // Keyed by source + track (U3): adjusting LRCLIB timing must not
+    // shift YouTube captions for the same song. The pre-2.8.6 shared key
+    // is read as a fallback until the user adjusts that source, so an
+    // existing offset is not silently lost.
+    fun lyricsOffsetMs(trackId: String, source: String): Long {
+        val key = CoreLogic.lyricsOffsetKey(source, trackId)
+        return if (lyricsPrefs.contains(key)) lyricsPrefs.getLong(key, 0L)
+        else lyricsPrefs.getLong("offset_$trackId", 0L)
+    }
 
-    fun adjustLyricsOffset(trackId: String, deltaMs: Long) {
-        val next = (lyricsOffsetMs(trackId) + deltaMs).coerceIn(-10_000, 10_000)
-        lyricsPrefs.edit().putLong("offset_$trackId", next).apply()
+    fun adjustLyricsOffset(trackId: String, source: String, deltaMs: Long) {
+        val next = (lyricsOffsetMs(trackId, source) + deltaMs).coerceIn(-10_000, 10_000)
+        lyricsPrefs.edit()
+            .putLong(CoreLogic.lyricsOffsetKey(source, trackId), next)
+            .apply()
         lyricsOffsetRevision++
     }
 
@@ -729,7 +768,10 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
         title to author
     }.getOrNull()
     suspend fun loadLyrics(track: Track, captionsOnly: Boolean): Lyrics =
-        if (captionsOnly) app.lyrics.findCaptions(track) else app.lyrics.find(track, duration())
+        if (captionsOnly) app.lyrics.findCaptions(track)
+        // The player's duration only describes the current track; passing
+        // it for another track poisoned the LRCLIB duration match (U3).
+        else app.lyrics.find(track, if (playback.track?.id == track.id) duration() else 0L)
 
     fun toggleFavorite(track: Track) {
         favorites = if (favorites.any { it.id == track.id }) {

@@ -169,7 +169,11 @@ internal class AudioContinuity(private val app: RhythmosApp, private val player:
             if (now - bufferingSince > 45_000 && player.playWhenReady) {
                 bufferingSince = now
                 val id = track.youtubeVideoId
-                if (id != null && errorRetries < app.catalog.cachedStreamConfig().errorRetries) {
+                if (id != null && app.catalog.isResolving(id)) {
+                    // A resolve for this track is already in flight; a
+                    // forget + prepare here would spawn a duplicate one
+                    // racing it. Wait for the next watchdog pass instead.
+                } else if (id != null && errorRetries < app.catalog.cachedStreamConfig().errorRetries) {
                     errorRetries += 1
                     app.catalog.forgetStream(id)
                     player.seekTo(player.currentMediaItemIndex, position)
@@ -234,8 +238,20 @@ internal class AudioContinuity(private val app: RhythmosApp, private val player:
     }
 }
 
-internal class AudioLoadErrorPolicy(private val catalog: MusicCatalog) : DefaultLoadErrorHandlingPolicy(5) {
+internal class AudioLoadErrorPolicy(private val catalog: MusicCatalog) :
+    // Two retries, not five (H3): every retry re-enters the resolving
+    // data source, so five retries could mean five full ladder passes.
+    DefaultLoadErrorHandlingPolicy(2) {
     override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        // A resolve that already spent its whole budget (timeout) or
+        // failed on every client will not heal by immediate re-resolve;
+        // surface it to AudioContinuity's skip/retry logic instead.
+        val resolveFailed = generateSequence(info.exception as Throwable?) { it.cause }
+            .any {
+                it.message?.contains("timeout:") == true ||
+                    it.message?.contains("did not offer an audio stream") == true
+            }
+        if (resolveFailed) return C.TIME_UNSET
         val delay = super.getRetryDelayMsFor(info)
         val uri = info.loadEventInfo.dataSpec.uri
         if (delay == C.TIME_UNSET || uri.host != Track.STREAM_HOST) return delay

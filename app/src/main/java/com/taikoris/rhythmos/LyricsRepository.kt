@@ -119,9 +119,7 @@ internal class LyricsRepository(context: Context, private val catalog: MusicCata
                 throw IOException("LRCLIB returned an unreadable response.", error)
             }
         }
-        var best = entries.objects().mapNotNull(song::match).minWithOrNull(
-            compareBy<Match> { it.difference }.thenBy { it.lyrics !is Lyrics.Synced },
-        )
+        var best = entries.objects().mapNotNull(song::match).minWithOrNull(matchOrder)
         if (best == null) {
             // Fallback: free-text search, looser matching for regional catalogues
             val qUrl = "https://lrclib.net/api/search".toHttpUrl().newBuilder()
@@ -133,9 +131,7 @@ internal class LyricsRepository(context: Context, private val catalog: MusicCata
                     if (r.isSuccessful) JSONArray(r.body?.string() ?: "[]") else JSONArray()
                 }
             }.getOrDefault(JSONArray())
-            best = qEntries.objects().mapNotNull(song::match).minWithOrNull(
-                compareBy<Match> { it.difference }.thenBy { it.lyrics !is Lyrics.Synced },
-            )
+            best = qEntries.objects().mapNotNull(song::match).minWithOrNull(matchOrder)
         }
         best ?: return null
         currentCoroutineContext().ensureActive()
@@ -162,6 +158,12 @@ internal class LyricsRepository(context: Context, private val catalog: MusicCata
 
     private data class Match(val entry: JSONObject, val lyrics: Lyrics, val difference: Double)
 
+    // Exact-duration synced lyrics win over a closer plain entry and over
+    // a synced entry from a noticeably different cut (U3).
+    private val matchOrder = compareBy<Match> {
+        CoreLogic.lyricsMatchBucket(it.lyrics is Lyrics.Synced, it.difference)
+    }.thenBy { it.difference }
+
     private data class SongSearch(
         val title: String,
         val artist: String,
@@ -183,26 +185,16 @@ internal class LyricsRepository(context: Context, private val catalog: MusicCata
             val difference = if (duration == null) 0.0 else abs(entryDuration - duration)
             if (!difference.isFinite() || difference > 15) return null
             var lyrics = entry.toLyrics() ?: return null
-            // A synced entry from a different cut of the song (longer intro,
-            // radio edit…) drifts seconds away from the audio even though the
-            // title matches. When the durations differ noticeably, stretch
-            // the timestamps onto this track's duration; when they differ so
-            // much that stretching cannot be trusted, drop the synced timing
-            // and let captions/plain lyrics win instead of wrong sync.
-            if (lyrics is Lyrics.Synced && duration != null && entryDuration > 0 && difference > 3) {
-                val ratio = duration / entryDuration
-                lyrics = if (ratio in 0.85..1.18) {
-                    Lyrics.Synced(lyrics.lines.map { line ->
-                        line.copy(
-                            position = (line.position * ratio).toLong(),
-                            endPosition = line.endPosition?.let { (it * ratio).toLong() },
-                        )
-                    })
-                } else {
-                    val plain = entry.optString("plainLyrics", "").trim()
-                    if (plain.isNotEmpty() && plain != "null") Lyrics.Plain(plain)
-                    else return null
-                }
+            // Timestamps are never stretched onto a different duration
+            // (U3): a duration difference is intro/outro silence, not a
+            // tempo change, so scaling drifted further from the audio the
+            // longer the song played. A synced entry from a far-off cut
+            // loses its timing instead, and captions/plain lyrics win.
+            if (lyrics is Lyrics.Synced && duration != null && entryDuration > 0 &&
+                !CoreLogic.syncedLyricsUsable(difference)) {
+                val plain = entry.optString("plainLyrics", "").trim()
+                lyrics = if (plain.isNotEmpty() && plain != "null") Lyrics.Plain(plain)
+                else return null
             }
             return Match(entry, lyrics, difference)
         }

@@ -140,7 +140,7 @@ internal fun LyricsSheet(track: Track, model: MusicViewModel, close: () -> Unit)
             val loaded = result
             when (val lyrics = loaded?.getOrNull()) {
                 is Lyrics.Synced -> key(track.id, lyrics) {
-                    TimedLyrics(lyrics.lines, track.id, "LRCLIB", model)
+                    TimedLyrics(lyrics.lines, track.id, "LRCLIB", "lrclib", model)
                 }
                 is Lyrics.Captions -> key(track.id, captionsOnly, lyrics) {
                     val transcript = lyrics.transcript
@@ -149,7 +149,7 @@ internal fun LyricsSheet(track: Track, model: MusicViewModel, close: () -> Unit)
                         add(transcript.language)
                         if (transcript.automatic) add("Auto-generated")
                     }.joinToString(" · ")
-                    TimedLyrics(transcript.lines, track.id, source, model)
+                    TimedLyrics(transcript.lines, track.id, source, "captions", model)
                 }
                 is Lyrics.Plain -> LazyColumn(
                     Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 28.dp, vertical = 32.dp),
@@ -176,7 +176,14 @@ internal fun LyricsSheet(track: Track, model: MusicViewModel, close: () -> Unit)
 }
 
 @Composable
-private fun TimedLyrics(lines: List<LyricLine>, trackId: String, source: String, model: MusicViewModel) {
+private fun TimedLyrics(
+    lines: List<LyricLine>,
+    trackId: String,
+    source: String,
+    // Offset storage key part: LRCLIB and captions keep separate offsets.
+    sourceKey: String,
+    model: MusicViewModel,
+) {
     val playback = model.playback
     val isCurrent = playback.track?.id == trackId
     var position by remember { mutableLongStateOf(if (isCurrent) model.position() else 0L) }
@@ -190,7 +197,7 @@ private fun TimedLyrics(lines: List<LyricLine>, trackId: String, source: String,
     }
     // User timing adjustment for songs whose source timestamps are off.
     model.lyricsOffsetRevision // recompose when the offset changes
-    val offsetMs = model.lyricsOffsetMs(trackId)
+    val offsetMs = model.lyricsOffsetMs(trackId, sourceKey)
     val effectivePosition = position + offsetMs
     val cueIndex = run {
         val found = lines.binarySearchBy(effectivePosition, selector = LyricLine::position)
@@ -237,13 +244,13 @@ private fun TimedLyrics(lines: List<LyricLine>, trackId: String, source: String,
                 TextButton(onClick = { following = true }) { Text("Follow playback") }
             }
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = { model.adjustLyricsOffset(trackId, -500) }) { Text("−0.5s") }
+            TextButton(onClick = { model.adjustLyricsOffset(trackId, sourceKey, -500) }) { Text("−0.5s") }
             Text(
                 if (offsetMs == 0L) "0.0s"
                 else String.format("%+.1fs", offsetMs / 1000f),
                 color = Ink, style = MaterialTheme.typography.labelLarge,
             )
-            TextButton(onClick = { model.adjustLyricsOffset(trackId, 500) }) { Text("+0.5s") }
+            TextButton(onClick = { model.adjustLyricsOffset(trackId, sourceKey, 500) }) { Text("+0.5s") }
         }
         LazyColumn(
             state = list, modifier = Modifier.fillMaxWidth().weight(1f).nestedScroll(manualScroll),

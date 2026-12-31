@@ -90,6 +90,10 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -309,80 +313,71 @@ internal fun NowPlaying(
 }
 
 /**
- * Canvas visual, matched as closely to the approved preview as procedural
- * drawing allows: layered flowing light ribbons with a bright core and soft
- * glow, a warm radial bloom, and rising ember sparkles — all in a saturated
- * version of the artwork's ambient colour. It runs behind the screen and,
- * stronger, inside the artwork frame like the preview. Gradient/stroke
- * drawing only, ~20 fps cap, motion eases to a stop when paused.
- * (A photographic fire canvas per song is not possible procedurally; this
- * is the same visual family — flowing amber light and embers.)
+ * Canvas visual (U1/U2, drastically lightened after the phone hang/lag
+ * report): two soft ribbon bundles of three strands and twelve embers in
+ * a muted artwork colour, drawn once behind the Now Playing screen at a
+ * ~15 fps cap. It never draws inside or over the artwork frame, so the
+ * artwork stays at full opacity and clearly visible. Motion eases to a
+ * stop when paused and the loop does not run while the app is not
+ * resumed (or while Now Playing is not composed).
  */
 @Composable
 private fun CanvasVisual(
     ambient: Color,
     playing: Boolean,
     modifier: Modifier,
-    intensity: Float = 1f,
-    scrim: Boolean = true,
 ) {
     var phase by remember { mutableFloatStateOf(0f) }
     var velocity by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(playing) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumed by remember { mutableStateOf(true) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            resumed = event == Lifecycle.Event.ON_RESUME ||
+                (resumed && event != Lifecycle.Event.ON_PAUSE &&
+                    event != Lifecycle.Event.ON_STOP)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(playing, resumed) {
+        if (!resumed) return@LaunchedEffect
         while (true) {
             val target = if (playing) 1f else 0f
-            velocity += (target - velocity) * .06f
+            velocity += (target - velocity) * .08f
             if (!playing && velocity < .01f) { velocity = 0f; break }
-            phase += .016f * velocity
-            delay(50)
+            phase += .021f * velocity
+            delay(CoreLogic.CANVAS_FRAME_MS)
         }
     }
-    // Saturate/boost the ambient colour so ribbons read as glowing light,
-    // not the muted olive the raw artwork average can give.
+    // Gently saturate the ambient colour; kept soft and subtle so text
+    // and artwork stay dominant.
     val vivid = remember(ambient) {
         val maxC = maxOf(ambient.red, ambient.green, ambient.blue)
         val minC = minOf(ambient.red, ambient.green, ambient.blue)
         val mid = (maxC + minC) / 2f
-        fun boost(c: Float) = (mid + (c - mid) * 1.9f).coerceIn(0f, 1f)
+        fun boost(c: Float) = (mid + (c - mid) * 1.4f).coerceIn(0f, 1f)
         val boosted = Color(boost(ambient.red), boost(ambient.green), boost(ambient.blue))
-        lerp(boosted, Amber, .35f)
+        lerp(boosted, Amber, .25f)
     }
-    val light = lerp(vivid, Color.White, .55f)
+    val light = lerp(vivid, Color.White, .45f)
     val deep = lerp(vivid, Color.Black, .15f)
     androidx.compose.foundation.Canvas(modifier) {
         val w = size.width; val h = size.height
-        // Warm bloom from the top, like light breaking over the artwork.
+        // One soft bloom from the top.
         drawCircle(
             brush = Brush.radialGradient(
-                listOf(light.copy(alpha = .38f * intensity), vivid.copy(alpha = .16f * intensity), Color.Transparent),
+                listOf(light.copy(alpha = .20f), vivid.copy(alpha = .08f), Color.Transparent),
                 center = Offset(w * .5f, h * .02f), radius = w * .85f,
             ),
             radius = w * .85f, center = Offset(w * .5f, h * .02f),
         )
-        // Drifting colour blobs for layered depth.
-        val blobs = listOf(
-            Triple(.18f + .10f * sin(phase * .7f), .22f + .06f * cos(phase * .5f), .60f),
-            Triple(.85f + .08f * cos(phase * .6f + 2f), .36f + .08f * sin(phase * .45f + 1f), .52f),
-            Triple(.55f + .12f * sin(phase * .4f + 4f), .68f + .05f * cos(phase * .55f), .46f),
-        )
-        for ((fx, fy, fr) in blobs) {
-            val center = Offset(w * fx, h * fy)
-            val radius = w * fr
-            drawCircle(
-                brush = Brush.radialGradient(
-                    listOf(vivid.copy(alpha = .42f * intensity), Color.Transparent),
-                    center = center, radius = radius,
-                ),
-                radius = radius, center = center,
-            )
-        }
-        // Flowing ribbon bundles: each bundle is several fine strands around
-        // a bright core, sweeping diagonally like the preview's light waves.
-        for (ribbon in 0..4) {
-            val baseY = h * (.14f + ribbon * .17f)
-            val amp = h * (.045f + ribbon * .010f)
+        // Two flowing ribbon bundles, three fine strands each.
+        for (ribbon in 0 until CoreLogic.CANVAS_RIBBON_BUNDLES) {
+            val baseY = h * (.22f + ribbon * .34f)
+            val amp = h * (.040f + ribbon * .010f)
             val speed = 1.1f + ribbon * .25f
-            for (strand in -3..3) {
+            for (strand in -1..1) {
                 val path = Path()
                 var x = -w * .06f
                 var first = true
@@ -394,19 +389,18 @@ private fun CanvasVisual(
                         amp * .5f * sin(t * 9.5f - phase * speed * .7f + ribbon) +
                         (t - .5f) * h * .10f * sin(ribbon * 2.3f)
                     if (first) { path.moveTo(x, y); first = false } else path.lineTo(x, y)
-                    x += w / 56f
+                    x += w / 28f
                 }
                 val core = strand == 0
-                val alpha = (if (core) .85f else .34f - abs(strand) * .07f) * intensity
+                val alpha = if (core) .50f else .20f
                 if (core) {
-                    // Soft glow under the bright core.
                     drawPath(
                         path,
                         brush = Brush.horizontalGradient(
-                            listOf(Color.Transparent, vivid.copy(alpha = .45f * intensity),
-                                light.copy(alpha = .55f * intensity), Color.Transparent),
+                            listOf(Color.Transparent, vivid.copy(alpha = .22f),
+                                light.copy(alpha = .26f), Color.Transparent),
                         ),
-                        style = Stroke(width = 16f * density, cap = StrokeCap.Round),
+                        style = Stroke(width = 10f * density, cap = StrokeCap.Round),
                     )
                 }
                 drawPath(
@@ -420,35 +414,33 @@ private fun CanvasVisual(
                         ),
                     ),
                     style = Stroke(
-                        width = (if (core) 2.6f else 1.5f) * density,
+                        width = (if (core) 2.2f else 1.3f) * density,
                         cap = StrokeCap.Round,
                     ),
                 )
             }
         }
-        // Rising embers with flicker.
+        // A dozen rising embers with a gentle flicker.
         val random = Random(42)
-        repeat(64) {
+        repeat(CoreLogic.CANVAS_EMBERS) {
             val seedX = random.nextFloat(); val seedY = random.nextFloat()
             val rise = (seedY + phase * .020f * (0.5f + seedX)) % 1f
             val px = w * (seedX + .03f * sin(phase * 1.4f + seedY * 9f))
             val py = h * (1f - rise * .95f)
             val flicker = .55f + .45f * sin(phase * 6f + seedX * 40f)
             drawCircle(
-                light.copy(alpha = (.16f + .38f * seedY) * flicker * intensity),
-                radius = (0.8f + seedX * 2.4f) * density,
+                light.copy(alpha = (.10f + .24f * seedY) * flicker),
+                radius = (0.8f + seedX * 2.0f) * density,
                 center = Offset(px, py),
             )
         }
-        if (scrim) {
-            // Readability scrim over the lower half (title/lyrics/controls).
-            drawRect(
-                brush = Brush.verticalGradient(
-                    listOf(Color.Transparent, Background.copy(alpha = .45f), Background.copy(alpha = .82f)),
-                    startY = h * .46f, endY = h,
-                ),
-            )
-        }
+        // Readability scrim over the lower half (title/lyrics/controls).
+        drawRect(
+            brush = Brush.verticalGradient(
+                listOf(Color.Transparent, Background.copy(alpha = .40f), Background.copy(alpha = .78f)),
+                startY = h * .46f, endY = h,
+            ),
+        )
     }
 }
 
@@ -473,14 +465,9 @@ private fun PlaybackArtwork(track: Track, model: MusicViewModel, ambient: Color,
                     .shadow(28.dp, RoundedCornerShape(24.dp), spotColor = ambient)
                     .clip(RoundedCornerShape(24.dp)),
             ) {
+                // Artwork at full opacity, nothing drawn over it (U2):
+                // the Canvas visual lives behind the screen only.
                 Artwork(track, Modifier.fillMaxSize(), hd = true, fitWide = true)
-                // Canvas flows inside the artwork frame, as in the preview.
-                if (model.themeSettings.canvasEnabled) {
-                    CanvasVisual(
-                        ambient, model.playback.playing,
-                        Modifier.fillMaxSize(), intensity = .8f, scrim = false,
-                    )
-                }
             }
         }
     }
@@ -670,7 +657,8 @@ private fun SyncedLyricsPreview(
         ?: return
     if (lines.isEmpty()) return
     model.lyricsOffsetRevision // recompose when the offset changes
-    val effective = position + model.lyricsOffsetMs(track.id)
+    val sourceKey = if (result is Lyrics.Captions) "captions" else "lrclib"
+    val effective = position + model.lyricsOffsetMs(track.id, sourceKey)
     val found = lines.binarySearchBy(effective, selector = LyricLine::position)
     val current = (if (found >= 0) found else -found - 2).coerceIn(0, lines.lastIndex)
     Column(

@@ -70,7 +70,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -592,7 +591,7 @@ internal fun Artwork(
 
 /**
  * Artwork image. With [fitWide] (Now Playing), a wide 16:9 video thumbnail
- * is shown in full over a blurred, darkened fill of itself instead of being
+ * is shown in full over a plain dark fill instead of being
  * centre-cropped into a square and losing its sides. Square album art fills
  * the frame as before.
  */
@@ -627,12 +626,9 @@ internal fun Artwork(
             }
             var wide by remember(url) { mutableStateOf(false) }
             if (fitWide && wide) {
-                AsyncImage(
-                    model = request,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize().blur(28.dp),
-                    contentScale = ContentScale.Crop,
-                )
+                // Plain dark fill behind a wide thumbnail. No blur layer
+                // inside the artwork frame (U1): a 28dp blur over the
+                // full frame was a per-frame GPU cost for decoration.
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .35f)))
             }
             AsyncImage(

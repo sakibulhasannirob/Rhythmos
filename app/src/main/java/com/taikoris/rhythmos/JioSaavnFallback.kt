@@ -38,22 +38,40 @@ internal object JioSaavnFallback {
     )
 
     /** Returns a playable stream URI + kbps, or null on no strict match.
-     *  320 kbps first unless truly low-bandwidth mode is on. */
-    fun resolve(title: String, artist: String, lowBandwidth: Boolean = false): Pair<Uri, Int>? {
+     *  320 kbps first unless truly low-bandwidth mode is on.
+     *  [deadlineMs] is the caller's overall resolve deadline (H3): every
+     *  request timeout is capped by the time left and no new attempt
+     *  starts past it, so this fallback can no longer run minutes beyond
+     *  the playback budget. */
+    fun resolve(
+        title: String,
+        artist: String,
+        lowBandwidth: Boolean = false,
+        deadlineMs: Long = 0L,
+    ): Pair<Uri, Int>? {
+        fun remainingMs(): Long =
+            if (deadlineMs == 0L) Long.MAX_VALUE
+            else deadlineMs - System.currentTimeMillis()
+        fun clientFor(capMs: Long) = http.newBuilder()
+            .callTimeout(java.time.Duration.ofMillis(
+                minOf(capMs, remainingMs()).coerceAtLeast(1)))
+            .build()
         val cleanTitle = cleanTitle(title)
         val cleanArtist = cleanArtist(artist)
         if (cleanTitle.isBlank() || cleanArtist.isBlank()) return null
         val query = Uri.encode("$cleanTitle $cleanArtist")
         val url = "https://www.jiosaavn.com/api.php?__call=search.getResults" +
             "&_format=json&_marker=0&api_version=4&ctx=web6dot0&q=$query&p=1&n=10"
+        if (remainingMs() < 1_000) return null
         val body = runCatching {
             val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
-            http.newCall(request).execute().use { response ->
+            clientFor(6_000).newCall(request).execute().use { response ->
                 if (!response.isSuccessful) null else response.body?.string()
             }
         }.getOrNull() ?: return null
         val results = runCatching { JSONObject(body).optJSONArray("results") }.getOrNull() ?: return null
         for (index in 0 until results.length()) {
+            if (remainingMs() < 500) return null
             val result = results.optJSONObject(index) ?: continue
             if (!strictMatch(cleanTitle, cleanArtist, result)) continue
             val encrypted = result.optJSONObject("more_info")
@@ -64,8 +82,9 @@ internal object JioSaavnFallback {
             val qualities = if (lowBandwidth) listOf("_96.mp4", "_160.mp4")
                 else listOf("_320.mp4", "_160.mp4", "_96.mp4")
             for (quality in qualities) {
+                if (remainingMs() < 500) return null
                 val candidate = decrypted.replace("_96.mp4", quality)
-                if (probe(candidate)) {
+                if (probe(candidate, remainingMs())) {
                     return Pair(Uri.parse(candidate),
                         quality.removePrefix("_").removeSuffix(".mp4").toInt())
                 }
@@ -112,12 +131,16 @@ internal object JioSaavnFallback {
             .takeIf { it.startsWith("https://") }
     }.getOrNull()
 
-    private fun probe(url: String): Boolean = runCatching {
+    private fun probe(url: String, remainingMs: Long): Boolean = runCatching {
         val request = Request.Builder().url(url)
             .header("User-Agent", USER_AGENT)
             .header("Range", "bytes=0-1023")
             .build()
-        http.newCall(request).execute().use { it.code in 200..299 }
+        http.newBuilder()
+            .callTimeout(java.time.Duration.ofMillis(
+                minOf(4_000L, remainingMs).coerceAtLeast(1)))
+            .build()
+            .newCall(request).execute().use { it.code in 200..299 }
     }.getOrDefault(false)
 
     private fun decode(value: String): String =
