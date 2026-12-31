@@ -81,6 +81,22 @@ internal class MusicCatalog(private val appContext: Context? = null) {
     private val sourceUserAgents = ConcurrentHashMap<String, String>()
     fun sourceLabel(id: String): String? = sourceLabels[id]
 
+    /** Real YouTube view count per track id, from videoDetails when the
+     *  player response carried it. Absent = unknown, shown as nothing. */
+    private val viewCounts = ConcurrentHashMap<String, Long>()
+    fun viewCountLabel(id: String): String? = viewCounts[id]?.let { count ->
+        val compact = when {
+            count >= 1_000_000_000 -> trimZero(count / 1e9) + "B"
+            count >= 1_000_000 -> trimZero(count / 1e6) + "M"
+            count >= 1_000 -> trimZero(count / 1e3) + "K"
+            else -> count.toString()
+        }
+        "$compact views"
+    }
+    private fun trimZero(value: Double): String =
+        if (value >= 100) value.toLong().toString()
+        else String.format(java.util.Locale.US, "%.1f", value).removeSuffix(".0")
+
     /**
      * Advanced search: YT Music mixed results (artists/albums/playlists),
      * the filtered list (songs/artists/albums/playlists) and regular
@@ -317,6 +333,7 @@ internal class MusicCatalog(private val appContext: Context? = null) {
             val label = if (lowBandwidth && youtube.lowAudio != null) youtube.lowAudioLabel
                 else youtube.audioLabel
             if (label != null) sourceLabels[id] = label else sourceLabels.remove(id)
+            youtube.viewCount?.let { viewCounts[id] = it }
             sourceUserAgents[id] = youtube.userAgent
             return audio
         }
@@ -716,7 +733,8 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         return Streams(track, audio, lowAudio, videos, captions,
             minOf(expiry?.minus(60_000) ?: Long.MAX_VALUE, now + 1_200_000), userAgent,
             chosenKey, bestFormat?.bitrateKbps ?: 0, bestFormat?.label,
-            lowFormat?.bitrateKbps ?: 0, lowFormat?.label)
+            lowFormat?.bitrateKbps ?: 0, lowFormat?.label,
+            details?.optString("viewCount")?.toLongOrNull()?.takeIf { it > 0 })
     }
 
     /**
@@ -1016,6 +1034,7 @@ internal class MusicCatalog(private val appContext: Context? = null) {
         val audioLabel: String? = null,
         val lowBitrateKbps: Int = 0,
         val lowAudioLabel: String? = null,
+        val viewCount: Long? = null,
     )
 
     companion object {

@@ -519,6 +519,14 @@ private fun PlayingControls(
                 track.artist,
                 style = MaterialTheme.typography.bodyLarge, color = Secondary,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
+                playback.viewsLabel?.let { views ->
+                    Text(
+                        views,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Secondary.copy(alpha = .75f),
+                        maxLines = 1,
+                    )
+                }
             }
             IconButton(onClick = { model.toggleFavorite(track) }) {
                 Icon(

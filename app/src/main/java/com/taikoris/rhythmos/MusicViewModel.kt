@@ -51,6 +51,7 @@ internal data class Playback(
     val speed: Float = 1f,
     val error: String? = null,
     val sourceLabel: String? = null,
+    val viewsLabel: String? = null,
 )
 
 internal data class OfflineTrack(
@@ -1009,6 +1010,7 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
             speed = player.playbackParameters.speed,
             error = error?.let(::playbackError),
             sourceLabel = track?.let { app.catalog.sourceLabel(it.id) },
+            viewsLabel = track?.let { app.catalog.viewCountLabel(it.id) },
         )
         if (player.isPlaying && track != null && recent.firstOrNull()?.id != track.id) {
             recent = (listOf(track) + recent.filterNot { it.id == track.id }).take(30)
