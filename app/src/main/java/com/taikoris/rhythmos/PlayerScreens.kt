@@ -104,7 +104,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -125,6 +128,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.offline.Download
 import kotlinx.coroutines.delay
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -206,7 +210,8 @@ internal fun NowPlaying(
     // preview): deep glow at the top fading into the theme background,
     // animated between tracks by rememberArtworkColor.
     val ambient = rememberArtworkColor(track.artwork)
-    Column(
+    val watching = model.watchingVideo && track.localUri == null
+    Box(
         modifier.background(
             Brush.verticalGradient(
                 listOf(
@@ -215,9 +220,14 @@ internal fun NowPlaying(
                     Background,
                 ),
             ),
-        ).padding(horizontal = 20.dp),
+        ),
     ) {
-        val watching = model.watchingVideo && track.localUri == null
+        // Canvas visual: slow artwork-colour waves behind everything,
+        // audio mode only. Scrim in the drawing keeps text readable.
+        if (!watching && model.themeSettings.canvasEnabled) {
+            CanvasVisual(ambient, model.playback.playing, Modifier.fillMaxSize())
+        }
+    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         val artworkAspect = if (watching) 16f / 9f else 1f
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp),
@@ -294,6 +304,102 @@ internal fun NowPlaying(
                 }
             }
         }
+    }
+    }
+}
+
+/**
+ * Canvas visual (approved preview): slow-flowing light waves and drifting
+ * colour blobs in the artwork's ambient colour, behind the artwork.
+ * Gradient/stroke drawing only — no per-frame bitmap blur, ~20 fps cap.
+ * Motion eases to a stop when paused and resumes on play.
+ */
+@Composable
+private fun CanvasVisual(ambient: Color, playing: Boolean, modifier: Modifier) {
+    var phase by remember { mutableFloatStateOf(0f) }
+    var velocity by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(playing) {
+        while (true) {
+            val target = if (playing) 1f else 0f
+            velocity += (target - velocity) * .06f
+            if (!playing && velocity < .01f) { velocity = 0f; break }
+            phase += .016f * velocity
+            delay(50)
+        }
+    }
+    val light = lerp(ambient, Color.White, .45f)
+    val deep = lerp(ambient, Color.Black, .25f)
+    androidx.compose.foundation.Canvas(modifier) {
+        val w = size.width; val h = size.height
+        // Drifting colour blobs (radial gradients, cheap).
+        val blobs = listOf(
+            Triple(.22f + .10f * sin(phase * .7f), .20f + .06f * cos(phase * .5f), .55f),
+            Triple(.82f + .08f * cos(phase * .6f + 2f), .34f + .08f * sin(phase * .45f + 1f), .48f),
+            Triple(.55f + .12f * sin(phase * .4f + 4f), .62f + .05f * cos(phase * .55f), .42f),
+        )
+        for ((fx, fy, fr) in blobs) {
+            val center = Offset(w * fx, h * fy)
+            val radius = w * fr
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(ambient.copy(alpha = .34f), Color.Transparent),
+                    center = center, radius = radius,
+                ),
+                radius = radius, center = center,
+            )
+        }
+        // Flowing light ribbons across the artwork area.
+        for (ribbon in 0..3) {
+            val baseY = h * (.16f + ribbon * .11f)
+            val amp = h * (.028f + ribbon * .008f)
+            val speed = .9f + ribbon * .22f
+            val path = Path()
+            var x = -w * .05f
+            path.moveTo(x, baseY)
+            while (x <= w * 1.05f) {
+                val t = x / w
+                val y = baseY + amp * sin(t * 5.2f + phase * speed + ribbon * 1.7f) +
+                    amp * .45f * sin(t * 11f - phase * speed * .7f + ribbon)
+                path.lineTo(x, y)
+                x += w / 48f
+            }
+            val alpha = .30f - ribbon * .055f
+            drawPath(
+                path,
+                brush = Brush.horizontalGradient(
+                    listOf(Color.Transparent, light.copy(alpha = alpha),
+                        deep.copy(alpha = alpha), Color.Transparent),
+                ),
+                style = Stroke(width = (10f - ribbon * 1.8f) * density, cap = StrokeCap.Round),
+            )
+            drawPath(
+                path,
+                brush = Brush.horizontalGradient(
+                    listOf(Color.Transparent, light.copy(alpha = alpha + .18f), Color.Transparent),
+                ),
+                style = Stroke(width = 1.6f * density, cap = StrokeCap.Round),
+            )
+        }
+        // Rising dust particles, seeded so they are stable per position.
+        val random = Random(42)
+        repeat(26) {
+            val seedX = random.nextFloat(); val seedY = random.nextFloat()
+            val rise = (seedY + phase * .012f * (0.5f + seedX)) % 1f
+            val px = w * (seedX + .015f * sin(phase + seedY * 9f))
+            val py = h * (1f - rise * .85f)
+            drawCircle(
+                light.copy(alpha = .10f + .14f * seedY),
+                radius = (1f + seedX * 2.2f) * density,
+                center = Offset(px, py),
+            )
+        }
+        // Readability scrim over the lower half (title/lyrics/controls).
+        drawRect(
+            brush = Brush.verticalGradient(
+                listOf(Color.Transparent, Background.copy(alpha = .55f), Background.copy(alpha = .88f)),
+                startY = h * .42f, endY = h,
+            ),
+        )
     }
 }
 

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Radio
@@ -64,6 +65,12 @@ internal fun SettingsScreen(model: MusicViewModel, open: (SettingsPage) -> Unit,
     SettingsLayout("Settings", modifier) {
         SettingsSection("Appearance") {
             AppearanceSettings(model)
+            SettingsDivider()
+            SettingsSwitch(
+                Icons.Outlined.AutoAwesome, "Canvas visual",
+                "Slow-moving artwork colours behind the Now Playing screen while a song plays.",
+                model.themeSettings.canvasEnabled, model.themeSettings::updateCanvasEnabled,
+            )
         }
         SettingsSection("Playback") {
             SettingsLink(Icons.Outlined.Headphones, "Audio quality", model.audioQuality.label) { qualityOpen = true }

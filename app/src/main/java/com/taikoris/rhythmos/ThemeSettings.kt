@@ -61,6 +61,9 @@ internal class ThemeSettings(context: Context) {
             ?: ThemeMode.Dark,
     )
         private set
+    /** Animated Canvas visual behind Now Playing artwork (default on). */
+    var canvasEnabled by mutableStateOf(preferences.getBoolean("canvas_visual", true))
+        private set
     var accent by mutableStateOf(
         AccentTheme.entries.firstOrNull { it.name == preferences.getString("accent_theme", null) }
             ?: AccentTheme.Amber,
@@ -76,6 +79,11 @@ internal class ThemeSettings(context: Context) {
     fun updateMode(value: ThemeMode) {
         mode = value
         preferences.edit().putString("theme_mode", value.name).apply()
+    }
+
+    fun updateCanvasEnabled(value: Boolean) {
+        canvasEnabled = value
+        preferences.edit().putBoolean("canvas_visual", value).apply()
     }
 
     fun updateAccent(value: AccentTheme) {
