@@ -110,6 +110,7 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
     var suggestions by mutableStateOf<List<String>>(emptyList())
         private set
     var searchCursor by mutableStateOf<SearchCursor?>(null)
+        private set
     // Auto-pagination termination (H4): every cursor already fetched and
     // how many pages this search has loaded. A continuation token that
     // cycles (A -> B -> A) or keeps returning only duplicates must stop,
@@ -117,7 +118,6 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
     private val seenSearchCursors = mutableSetOf<String>()
     private var searchPagesFetched = 0
     private fun cursorKey(cursor: SearchCursor) = "${cursor.music}|${cursor.videos}"
-        private set
     var loadingMore by mutableStateOf(false)
         private set
     var moreError by mutableStateOf(false)
