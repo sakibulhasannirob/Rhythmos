@@ -312,7 +312,7 @@ private fun LyricStatus(text: String, retry: (() -> Unit)? = null) {
  * for the lyrics gradient. Falls back to the theme accent.
  */
 @Composable
-private fun rememberArtworkColor(url: String?): Color {
+internal fun rememberArtworkColor(url: String?): Color {
     val context = LocalContext.current
     var sampled by remember(url) { mutableStateOf<Color?>(null) }
     LaunchedEffect(url) {

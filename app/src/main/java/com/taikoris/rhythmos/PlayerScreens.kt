@@ -6,6 +6,7 @@ import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -86,8 +87,6 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -98,15 +97,20 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -121,6 +125,8 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.offline.Download
 import kotlinx.coroutines.delay
 import kotlin.math.abs
+import kotlin.math.sin
+import kotlin.random.Random
 
 @Composable
 internal fun MiniPlayer(
@@ -196,9 +202,20 @@ internal fun NowPlaying(
     actions: () -> Unit,
     modifier: Modifier,
 ) {
+    // Ambient background from the artwork's dominant colour (approved
+    // preview): deep glow at the top fading into the theme background,
+    // animated between tracks by rememberArtworkColor.
+    val ambient = rememberArtworkColor(track.artwork)
     Column(
-        modifier.background(Brush.verticalGradient(listOf(Raised, Background), endY = 850f))
-            .padding(horizontal = 20.dp),
+        modifier.background(
+            Brush.verticalGradient(
+                listOf(
+                    lerp(ambient, Color.Black, .45f),
+                    lerp(ambient, Color.Black, .78f),
+                    Background,
+                ),
+            ),
+        ).padding(horizontal = 20.dp),
     ) {
         val watching = model.watchingVideo && track.localUri == null
         val artworkAspect = if (watching) 16f / 9f else 1f
@@ -208,10 +225,35 @@ internal fun NowPlaying(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = close) { Icon(Icons.Outlined.ExpandMore, "Close Now Playing") }
-            Text(
-                "Now playing", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
-                textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+            if (track.localUri == null) {
+                SingleChoiceSegmentedButtonRow(
+                    Modifier.widthIn(max = 300.dp).weight(1f).padding(horizontal = 8.dp),
+                ) {
+                    for (index in 0..1) {
+                        val video = index == 1
+                        SegmentedButton(
+                            shape = SegmentedButtonDefaults.itemShape(index, 2),
+                            onClick = { model.selectVideo(video) },
+                            selected = watching == video,
+                            icon = { Icon(if (video) Icons.Outlined.Videocam else Icons.Outlined.Headphones, null) },
+                            colors = SegmentedButtonDefaults.colors(
+                                activeContainerColor = Color.White, activeContentColor = Color.Black,
+                                activeBorderColor = Color.Transparent,
+                                inactiveContainerColor = Color.White.copy(alpha = .08f),
+                                inactiveContentColor = Ink,
+                                inactiveBorderColor = Color.White.copy(alpha = .18f),
+                            ),
+                        ) { Text(if (video) "Video" else "Audio") }
+                    }
+                }
+            } else {
+                Text(
+                    "Now playing", Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    textAlign = TextAlign.Center, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Row {
                 IconButton(onClick = timer) {
                     val active = model.sleepDeadline > 0
@@ -223,27 +265,6 @@ internal fun NowPlaying(
                 IconButton(onClick = actions) { Icon(Icons.Outlined.MoreHoriz, "Options for ${track.title}") }
             }
         }
-        if (track.localUri == null) {
-            SingleChoiceSegmentedButtonRow(
-                Modifier.align(Alignment.CenterHorizontally).widthIn(max = 320.dp)
-                    .fillMaxWidth().padding(bottom = 12.dp),
-            ) {
-                for (index in 0..1) {
-                    val video = index == 1
-                    SegmentedButton(
-                        shape = SegmentedButtonDefaults.itemShape(index, 2),
-                        onClick = { model.selectVideo(video) },
-                        selected = watching == video,
-                        icon = { Icon(if (video) Icons.Outlined.Videocam else Icons.Outlined.Headphones, null) },
-                        colors = SegmentedButtonDefaults.colors(
-                            activeContainerColor = Amber, activeContentColor = OnAmber,
-                            activeBorderColor = Amber, inactiveContainerColor = Surface,
-                            inactiveContentColor = Ink, inactiveBorderColor = Outline.copy(alpha = .56f),
-                        ),
-                    ) { Text(if (video) "Video" else "Audio") }
-                }
-            }
-        }
         BoxWithConstraints(Modifier.weight(1f)) {
             if (maxWidth >= 540.dp && maxHeight < 500.dp) {
                 Row(
@@ -252,25 +273,24 @@ internal fun NowPlaying(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     PlaybackArtwork(
-                        track, model,
-                        Modifier.weight(0.8f).aspectRatio(artworkAspect).clip(RoundedCornerShape(20.dp)),
+                        track, model, ambient,
+                        Modifier.weight(0.8f).aspectRatio(artworkAspect),
                     )
-                    PlayingControls(track, model, queue, lyrics, Modifier.weight(1f))
+                    PlayingControls(track, model, queue, lyrics, ambient, Modifier.weight(1f))
                 }
             } else {
                 Column(
                     Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                        .padding(top = 8.dp, bottom = 16.dp),
+                        .padding(top = 10.dp, bottom = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     PlaybackArtwork(
-                        track, model,
-                        Modifier.widthIn(max = if (watching) 640.dp else 380.dp)
-                            .fillMaxWidth().aspectRatio(artworkAspect)
-                            .clip(RoundedCornerShape(20.dp)),
+                        track, model, ambient,
+                        Modifier.widthIn(max = if (watching) 640.dp else 400.dp)
+                            .fillMaxWidth().aspectRatio(artworkAspect),
                     )
-                    Spacer(Modifier.height(14.dp))
-                    PlayingControls(track, model, queue, lyrics, Modifier.widthIn(max = 460.dp).fillMaxWidth())
+                    Spacer(Modifier.height(20.dp))
+                    PlayingControls(track, model, queue, lyrics, ambient, Modifier.widthIn(max = 460.dp).fillMaxWidth())
                 }
             }
         }
@@ -278,11 +298,29 @@ internal fun NowPlaying(
 }
 
 @Composable
-private fun PlaybackArtwork(track: Track, model: MusicViewModel, modifier: Modifier) {
+private fun PlaybackArtwork(track: Track, model: MusicViewModel, ambient: Color, modifier: Modifier) {
     if (model.watchingVideo && track.localUri == null && model.playback.error == null) {
-        VideoSurface(track, model, modifier)
+        VideoSurface(track, model, modifier.clip(RoundedCornerShape(24.dp)))
     } else {
-        VinylArtwork(track, model.playback.playing, modifier)
+        // Large rounded-square artwork with a soft ambient glow behind it,
+        // as in the approved preview (no circular vinyl crop).
+        Box(modifier, contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.fillMaxSize(.94f).background(
+                    Brush.radialGradient(
+                        listOf(ambient.copy(alpha = .55f), Color.Transparent),
+                    ),
+                    RoundedCornerShape(32.dp),
+                ),
+            )
+            Artwork(
+                track,
+                Modifier.fillMaxSize(.96f)
+                    .shadow(28.dp, RoundedCornerShape(24.dp), spotColor = ambient)
+                    .clip(RoundedCornerShape(24.dp)),
+                hd = true,
+            )
+        }
     }
 }
 
@@ -292,6 +330,7 @@ private fun PlayingControls(
     model: MusicViewModel,
     queue: () -> Unit,
     lyrics: () -> Unit,
+    ambient: Color,
     modifier: Modifier,
 ) {
     val playback = model.playback
@@ -326,30 +365,34 @@ private fun PlayingControls(
                     tint = if (favorite) Amber else Secondary,
                 )
             }
+            val context = LocalContext.current
+            IconButton(onClick = { ShareCard.share(context, track) }) {
+                Icon(Icons.Outlined.Share, "Share song card", tint = Secondary)
+            }
         }
         playback.error?.let {
             Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
         }
-        Slider(
-            value = if (seeking) seekFraction else progress,
-            onValueChange = { seeking = true; seekFraction = it },
-            onValueChangeFinished = {
+        SyncedLyricsPreview(track, model, position, ambient, lyrics)
+        WaveformSeek(
+            fraction = if (seeking) seekFraction else progress,
+            seed = track.id,
+            accent = lerp(ambient, Color.White, .35f),
+            enabled = duration > 0,
+            onSeek = { seeking = true; seekFraction = it },
+            onSeekFinished = {
                 val target = (seekFraction * duration).toLong()
                 model.seekTo(target)
                 position = target
                 seeking = false
             },
-            enabled = duration > 0,
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Playback position" },
-            colors = SliderDefaults.colors(
-                thumbColor = Amber,
-                activeTrackColor = Amber,
-                inactiveTrackColor = Outline.copy(alpha = .33f),
-            ),
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(timeLabel(if (seeking) (seekFraction * duration).toLong() else position), style = MaterialTheme.typography.bodySmall, color = Secondary)
-            Text(timeLabel(duration), style = MaterialTheme.typography.bodySmall, color = Secondary)
+            Text(
+                if (duration > 0) "-${timeLabel((duration - if (seeking) (seekFraction * duration).toLong() else position).coerceAtLeast(0))}" else timeLabel(duration),
+                style = MaterialTheme.typography.bodySmall, color = Secondary,
+            )
         }
         Spacer(Modifier.height(6.dp))
         Row(
@@ -372,12 +415,12 @@ private fun PlayingControls(
             }
             FilledIconButton(
                 onClick = model::toggle, modifier = Modifier.size(62.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Amber, contentColor = OnAmber),
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White, contentColor = Color.Black),
             ) {
                 if (playback.buffering) {
                     CircularProgressIndicator(
                         Modifier.size(27.dp).semantics { contentDescription = "Buffering. Tap to pause" },
-                        color = OnAmber, strokeWidth = 2.dp,
+                        color = Color.Black, strokeWidth = 2.dp,
                     )
                 } else {
                     Icon(playbackIcon(playback), playbackLabel(playback), Modifier.size(34.dp))
@@ -402,7 +445,7 @@ private fun PlayingControls(
         if (upNext.isNotEmpty()) {
             Spacer(Modifier.height(14.dp))
             Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Raised)
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color.White.copy(alpha = .07f))
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
                 Text("Up next", style = MaterialTheme.typography.titleSmall, color = Amber)
@@ -430,6 +473,148 @@ private fun PlayingControls(
         PlaybackSpeedDialog(playback.speed, { speedOpen = false }) {
             model.setPlaybackSpeed(it)
             speedOpen = false
+        }
+    }
+}
+
+
+/**
+ * Three-line synced-lyrics preview from the approved design: previous line
+ * dim, current line highlighted in an accent pill, next line dim. Tap opens
+ * full lyrics. Hidden entirely when no synced lyrics exist, so the layout
+ * never shows an empty gap.
+ */
+@Composable
+private fun SyncedLyricsPreview(
+    track: Track,
+    model: MusicViewModel,
+    position: Long,
+    ambient: Color,
+    openLyrics: () -> Unit,
+) {
+    val result by produceState<Lyrics?>(null, track.id) {
+        value = runCatching { model.loadLyrics(track, false) }.getOrNull()
+    }
+    val lines = (result as? Lyrics.Synced)?.lines?.filter { it.text.isNotBlank() }
+        ?: (result as? Lyrics.Captions)?.transcript?.lines?.filter { it.text.isNotBlank() }
+        ?: return
+    if (lines.isEmpty()) return
+    val found = lines.binarySearchBy(position, selector = LyricLine::position)
+    val current = (if (found >= 0) found else -found - 2).coerceIn(0, lines.lastIndex)
+    Column(
+        Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClickLabel = "Open lyrics", role = Role.Button, onClick = openLyrics)
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        lines.getOrNull(current - 1)?.let {
+            Text(
+                it.text, color = Secondary.copy(alpha = .75f),
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                .background(ambient.copy(alpha = .28f))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                Icons.Outlined.Lyrics, contentDescription = null,
+                tint = lerp(ambient, Color.White, .45f), modifier = Modifier.size(20.dp),
+            )
+            Text(
+                lines[current].text,
+                color = lerp(ambient, Color.White, .55f),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 3, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        lines.getOrNull(current + 1)?.let {
+            Text(
+                it.text, color = Secondary.copy(alpha = .75f),
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Decorative waveform seek bar (bars are deterministic from the track id,
+ * not the real audio waveform). Tap or drag seeks accurately by fraction.
+ */
+@Composable
+private fun WaveformSeek(
+    fraction: Float,
+    seed: String,
+    accent: Color,
+    enabled: Boolean,
+    onSeek: (Float) -> Unit,
+    onSeekFinished: () -> Unit,
+) {
+    val bars = remember(seed) {
+        val random = Random(seed.hashCode())
+        List(56) { index ->
+            val wave = .45f + .4f * abs(sin(index * .55f))
+            (wave * (.55f + random.nextFloat() * .65f)).coerceIn(.18f, 1f)
+        }
+    }
+    val currentFraction by rememberUpdatedState(fraction)
+    Box(
+        Modifier.fillMaxWidth().height(52.dp)
+            .semantics { contentDescription = "Playback position" }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                detectTapGestures { offset ->
+                    onSeek((offset.x / size.width).coerceIn(0f, 1f))
+                    onSeekFinished()
+                }
+            }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { offset -> onSeek((offset.x / size.width).coerceIn(0f, 1f)) },
+                    onDragEnd = onSeekFinished,
+                    onDragCancel = onSeekFinished,
+                ) { change, _ ->
+                    change.consume()
+                    onSeek((change.position.x / size.width).coerceIn(0f, 1f))
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(44.dp)) {
+            val count = bars.size
+            val slot = size.width / count
+            val barWidth = slot * .52f
+            bars.forEachIndexed { index, heightFraction ->
+                val played = (index + .5f) / count <= currentFraction
+                val barHeight = size.height * heightFraction
+                drawLine(
+                    color = if (played) accent else Color.White.copy(alpha = .22f),
+                    start = androidx.compose.ui.geometry.Offset(
+                        index * slot + slot / 2f, (size.height - barHeight) / 2f,
+                    ),
+                    end = androidx.compose.ui.geometry.Offset(
+                        index * slot + slot / 2f, (size.height + barHeight) / 2f,
+                    ),
+                    strokeWidth = barWidth,
+                    cap = StrokeCap.Round,
+                )
+            }
+            drawCircle(
+                color = Color.White,
+                radius = 6.dp.toPx(),
+                center = androidx.compose.ui.geometry.Offset(
+                    size.width * currentFraction.coerceIn(0f, 1f), size.height / 2f,
+                ),
+            )
         }
     }
 }
@@ -828,22 +1013,3 @@ internal fun SleepTimerSheet(deadline: Long, close: () -> Unit, start: (Int) -> 
 }
 
 
-@Composable
-private fun VinylArtwork(track: Track, playing: Boolean, modifier: Modifier = Modifier) {
-    var tick by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(playing) {
-        while (playing) { delay(50); tick++ }
-    }
-    val angle = (tick * 2.5f) % 360f
-    Box(modifier, contentAlignment = Alignment.Center) {
-        Box(
-            Modifier.fillMaxSize(.96f)
-                .graphicsLayer { rotationZ = angle }
-                .background(Color(0xFF111111), CircleShape)
-                .padding(14.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Artwork(track, Modifier.fillMaxSize().clip(CircleShape), hd = true)
-        }
-    }
-}
