@@ -4,6 +4,7 @@ package com.taikoris.rhythmos
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
@@ -206,20 +207,43 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun handleIntent(intent: Intent) {
-        // rhythmos://track/<id>?t=&a=&art= — a friend's shared song card.
+        // Shared song links, new and old:
+        //   https://sakibulhasannirob.github.io/Rhythmos/track/?id=<id>
+        //   rhythmos://track/<id>?t=&a=&art=   (already-shared links)
         val data = intent.data
-        if (intent.action == Intent.ACTION_VIEW && data?.scheme == "rhythmos" && data.host == "track") {
-            val id = data.lastPathSegment.orEmpty()
-            if (VideoId.matches(id)) {
-                val shared = Track(
-                    id = id,
-                    title = data.getQueryParameter("t")?.ifBlank { null } ?: "Shared song",
-                    artist = data.getQueryParameter("a")?.ifBlank { null } ?: "Rhythmos",
-                    artwork = data.getQueryParameter("art")?.ifBlank { null },
-                )
-                playerOpen = true
+        val sharedId = when {
+            intent.action != Intent.ACTION_VIEW || data == null -> null
+            data.scheme == "rhythmos" && data.host == "track" -> data.lastPathSegment
+            (data.scheme == "https" || data.scheme == "http") &&
+                data.host == "sakibulhasannirob.github.io" &&
+                data.pathSegments.contains("track") ->
+                data.getQueryParameter("id") ?: data.lastPathSegment
+            else -> null
+        }
+        if (sharedId != null && VideoId.matches(sharedId) && data != null) {
+            val title = data.getQueryParameter("t")?.ifBlank { null }
+            val artist = data.getQueryParameter("a")?.ifBlank { null }
+            val artwork = data.getQueryParameter("art")?.ifBlank { null }
+                ?: "https://i.ytimg.com/vi/$sharedId/maxresdefault.jpg"
+            playerOpen = true
+            if (title != null && artist != null) {
+                val shared = Track(sharedId, title, artist, artwork)
                 play(listOf(shared), 0)
-                message = "Shared song: ${shared.title}"
+                message = "Shared song: $title"
+            } else {
+                // Clean links carry only the id; resolve title/artist so the
+                // player and the fallback matcher know the song.
+                viewModelScope.launch {
+                    val resolved = withContext(Dispatchers.IO) { sharedTrackMeta(sharedId) }
+                    val shared = Track(
+                        id = sharedId,
+                        title = title ?: resolved?.first ?: "Shared song",
+                        artist = artist ?: resolved?.second ?: "Rhythmos",
+                        artwork = artwork,
+                    )
+                    play(listOf(shared), 0)
+                    message = "Shared song: ${shared.title}"
+                }
             }
         }
         if (intent.getBooleanExtra(PlaybackService.OPEN_PLAYER, false)) playerOpen = true
@@ -644,9 +668,65 @@ internal class MusicViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun position(): Long = controller?.currentPosition?.coerceAtLeast(0) ?: 0
+    // The media-session position only refreshes in steps, which made the
+    // synced-lyrics highlight jump late/early against the audio. Anchor to
+    // the player's reported position and extrapolate with the playback
+    // speed between refreshes; re-anchor on seek/pause/speed change or
+    // whenever the player disagrees by more than a moment.
+    private var anchorPosition = 0L
+    private var anchorTime = 0L
+    private var anchorSpeed = 1f
+    private var anchorPlaying = false
+
+    fun position(): Long {
+        val player = controller ?: return 0
+        val reported = player.currentPosition.coerceAtLeast(0)
+        val now = SystemClock.elapsedRealtime()
+        val playing = player.isPlaying
+        val speed = player.playbackParameters.speed
+        val extrapolated = if (anchorPlaying) {
+            anchorPosition + ((now - anchorTime) * anchorSpeed).toLong()
+        } else anchorPosition
+        if (!playing || speed != anchorSpeed || anchorTime == 0L ||
+            kotlin.math.abs(reported - extrapolated) > 750
+        ) {
+            anchorPosition = reported
+            anchorTime = now
+            anchorSpeed = speed
+            anchorPlaying = playing
+            return reported
+        }
+        return extrapolated.coerceAtLeast(0)
+    }
     fun duration(): Long = controller?.knownTrackDuration() ?: 0
-    fun seekTo(position: Long) { controller?.seekTo(position) }
+    fun seekTo(position: Long) {
+        anchorTime = 0L
+        controller?.seekTo(position)
+    }
+
+    // Per-track lyrics timing adjustment (+/- 0.5s steps), for songs whose
+    // source timestamps are simply wrong. Persisted per track.
+    private val lyricsPrefs = app.getSharedPreferences("lyrics_timing", Context.MODE_PRIVATE)
+    var lyricsOffsetRevision by mutableIntStateOf(0)
+        private set
+
+    fun lyricsOffsetMs(trackId: String): Long =
+        lyricsPrefs.getLong("offset_$trackId", 0L)
+
+    fun adjustLyricsOffset(trackId: String, deltaMs: Long) {
+        val next = (lyricsOffsetMs(trackId) + deltaMs).coerceIn(-10_000, 10_000)
+        lyricsPrefs.edit().putLong("offset_$trackId", next).apply()
+        lyricsOffsetRevision++
+    }
+
+    private fun sharedTrackMeta(id: String): Pair<String, String>? = runCatching {
+        val url = "https://www.youtube.com/oembed?url=" +
+            "https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D$id&format=json"
+        val json = JSONObject(java.net.URL(url).readText())
+        val title = json.optString("title").ifBlank { return null }
+        val author = json.optString("author_name").ifBlank { "Rhythmos" }
+        title to author
+    }.getOrNull()
     suspend fun loadLyrics(track: Track, captionsOnly: Boolean): Lyrics =
         if (captionsOnly) app.lyrics.findCaptions(track) else app.lyrics.find(track, duration())
 

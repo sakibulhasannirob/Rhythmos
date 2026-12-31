@@ -70,6 +70,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -586,14 +587,22 @@ internal fun Artwork(
     modifier: Modifier = Modifier,
     scale: ContentScale = ContentScale.Crop,
     hd: Boolean = false,
-) = Artwork(track.artwork, modifier, scale, hd)
+    fitWide: Boolean = false,
+) = Artwork(track.artwork, modifier, scale, hd, fitWide)
 
+/**
+ * Artwork image. With [fitWide] (Now Playing), a wide 16:9 video thumbnail
+ * is shown in full over a blurred, darkened fill of itself instead of being
+ * centre-cropped into a square and losing its sides. Square album art fills
+ * the frame as before.
+ */
 @Composable
 internal fun Artwork(
     url: String?,
     modifier: Modifier = Modifier,
     scale: ContentScale = ContentScale.Crop,
     hd: Boolean = false,
+    fitWide: Boolean = false,
 ) {
     Box(modifier.background(Raised), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
@@ -616,11 +625,25 @@ internal fun Artwork(
                     .crossfade(true)
                     .build()
             }
+            var wide by remember(url) { mutableStateOf(false) }
+            if (fitWide && wide) {
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize().blur(28.dp),
+                    contentScale = ContentScale.Crop,
+                )
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .35f)))
+            }
             AsyncImage(
                 model = request,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
-                contentScale = scale,
+                contentScale = if (fitWide && wide) ContentScale.Fit else scale,
+                onSuccess = { state ->
+                    val size = state.painter.intrinsicSize
+                    wide = size.height > 0 && size.width > size.height * 1.2f
+                },
                 onError = { if (attempt < candidates.lastIndex) attempt++ },
             )
         }

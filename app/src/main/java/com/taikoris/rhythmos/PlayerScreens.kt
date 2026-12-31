@@ -309,13 +309,23 @@ internal fun NowPlaying(
 }
 
 /**
- * Canvas visual (approved preview): slow-flowing light waves and drifting
- * colour blobs in the artwork's ambient colour, behind the artwork.
- * Gradient/stroke drawing only — no per-frame bitmap blur, ~20 fps cap.
- * Motion eases to a stop when paused and resumes on play.
+ * Canvas visual, matched as closely to the approved preview as procedural
+ * drawing allows: layered flowing light ribbons with a bright core and soft
+ * glow, a warm radial bloom, and rising ember sparkles — all in a saturated
+ * version of the artwork's ambient colour. It runs behind the screen and,
+ * stronger, inside the artwork frame like the preview. Gradient/stroke
+ * drawing only, ~20 fps cap, motion eases to a stop when paused.
+ * (A photographic fire canvas per song is not possible procedurally; this
+ * is the same visual family — flowing amber light and embers.)
  */
 @Composable
-private fun CanvasVisual(ambient: Color, playing: Boolean, modifier: Modifier) {
+private fun CanvasVisual(
+    ambient: Color,
+    playing: Boolean,
+    modifier: Modifier,
+    intensity: Float = 1f,
+    scrim: Boolean = true,
+) {
     var phase by remember { mutableFloatStateOf(0f) }
     var velocity by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(playing) {
@@ -327,79 +337,118 @@ private fun CanvasVisual(ambient: Color, playing: Boolean, modifier: Modifier) {
             delay(50)
         }
     }
-    val light = lerp(ambient, Color.White, .45f)
-    val deep = lerp(ambient, Color.Black, .25f)
+    // Saturate/boost the ambient colour so ribbons read as glowing light,
+    // not the muted olive the raw artwork average can give.
+    val vivid = remember(ambient) {
+        val maxC = maxOf(ambient.red, ambient.green, ambient.blue)
+        val minC = minOf(ambient.red, ambient.green, ambient.blue)
+        val mid = (maxC + minC) / 2f
+        fun boost(c: Float) = (mid + (c - mid) * 1.9f).coerceIn(0f, 1f)
+        val boosted = Color(boost(ambient.red), boost(ambient.green), boost(ambient.blue))
+        lerp(boosted, Amber, .35f)
+    }
+    val light = lerp(vivid, Color.White, .55f)
+    val deep = lerp(vivid, Color.Black, .15f)
     androidx.compose.foundation.Canvas(modifier) {
         val w = size.width; val h = size.height
-        // Drifting colour blobs (radial gradients, cheap).
+        // Warm bloom from the top, like light breaking over the artwork.
+        drawCircle(
+            brush = Brush.radialGradient(
+                listOf(light.copy(alpha = .38f * intensity), vivid.copy(alpha = .16f * intensity), Color.Transparent),
+                center = Offset(w * .5f, h * .02f), radius = w * .85f,
+            ),
+            radius = w * .85f, center = Offset(w * .5f, h * .02f),
+        )
+        // Drifting colour blobs for layered depth.
         val blobs = listOf(
-            Triple(.22f + .10f * sin(phase * .7f), .20f + .06f * cos(phase * .5f), .55f),
-            Triple(.82f + .08f * cos(phase * .6f + 2f), .34f + .08f * sin(phase * .45f + 1f), .48f),
-            Triple(.55f + .12f * sin(phase * .4f + 4f), .62f + .05f * cos(phase * .55f), .42f),
+            Triple(.18f + .10f * sin(phase * .7f), .22f + .06f * cos(phase * .5f), .60f),
+            Triple(.85f + .08f * cos(phase * .6f + 2f), .36f + .08f * sin(phase * .45f + 1f), .52f),
+            Triple(.55f + .12f * sin(phase * .4f + 4f), .68f + .05f * cos(phase * .55f), .46f),
         )
         for ((fx, fy, fr) in blobs) {
             val center = Offset(w * fx, h * fy)
             val radius = w * fr
             drawCircle(
                 brush = Brush.radialGradient(
-                    listOf(ambient.copy(alpha = .34f), Color.Transparent),
+                    listOf(vivid.copy(alpha = .42f * intensity), Color.Transparent),
                     center = center, radius = radius,
                 ),
                 radius = radius, center = center,
             )
         }
-        // Flowing light ribbons across the artwork area.
-        for (ribbon in 0..3) {
-            val baseY = h * (.16f + ribbon * .11f)
-            val amp = h * (.028f + ribbon * .008f)
-            val speed = .9f + ribbon * .22f
-            val path = Path()
-            var x = -w * .05f
-            path.moveTo(x, baseY)
-            while (x <= w * 1.05f) {
-                val t = x / w
-                val y = baseY + amp * sin(t * 5.2f + phase * speed + ribbon * 1.7f) +
-                    amp * .45f * sin(t * 11f - phase * speed * .7f + ribbon)
-                path.lineTo(x, y)
-                x += w / 48f
+        // Flowing ribbon bundles: each bundle is several fine strands around
+        // a bright core, sweeping diagonally like the preview's light waves.
+        for (ribbon in 0..4) {
+            val baseY = h * (.14f + ribbon * .17f)
+            val amp = h * (.045f + ribbon * .010f)
+            val speed = 1.1f + ribbon * .25f
+            for (strand in -3..3) {
+                val path = Path()
+                var x = -w * .06f
+                var first = true
+                while (x <= w * 1.06f) {
+                    val t = x / w
+                    val spread = strand * h * .012f * (0.4f + abs(sin(t * 3.1f + ribbon)))
+                    val y = baseY + spread +
+                        amp * sin(t * 4.6f + phase * speed + ribbon * 1.7f + strand * .35f) +
+                        amp * .5f * sin(t * 9.5f - phase * speed * .7f + ribbon) +
+                        (t - .5f) * h * .10f * sin(ribbon * 2.3f)
+                    if (first) { path.moveTo(x, y); first = false } else path.lineTo(x, y)
+                    x += w / 56f
+                }
+                val core = strand == 0
+                val alpha = (if (core) .85f else .34f - abs(strand) * .07f) * intensity
+                if (core) {
+                    // Soft glow under the bright core.
+                    drawPath(
+                        path,
+                        brush = Brush.horizontalGradient(
+                            listOf(Color.Transparent, vivid.copy(alpha = .45f * intensity),
+                                light.copy(alpha = .55f * intensity), Color.Transparent),
+                        ),
+                        style = Stroke(width = 16f * density, cap = StrokeCap.Round),
+                    )
+                }
+                drawPath(
+                    path,
+                    brush = Brush.horizontalGradient(
+                        listOf(
+                            Color.Transparent,
+                            (if (core) light else vivid).copy(alpha = alpha),
+                            deep.copy(alpha = alpha * .8f),
+                            Color.Transparent,
+                        ),
+                    ),
+                    style = Stroke(
+                        width = (if (core) 2.6f else 1.5f) * density,
+                        cap = StrokeCap.Round,
+                    ),
+                )
             }
-            val alpha = .30f - ribbon * .055f
-            drawPath(
-                path,
-                brush = Brush.horizontalGradient(
-                    listOf(Color.Transparent, light.copy(alpha = alpha),
-                        deep.copy(alpha = alpha), Color.Transparent),
-                ),
-                style = Stroke(width = (10f - ribbon * 1.8f) * density, cap = StrokeCap.Round),
-            )
-            drawPath(
-                path,
-                brush = Brush.horizontalGradient(
-                    listOf(Color.Transparent, light.copy(alpha = alpha + .18f), Color.Transparent),
-                ),
-                style = Stroke(width = 1.6f * density, cap = StrokeCap.Round),
-            )
         }
-        // Rising dust particles, seeded so they are stable per position.
+        // Rising embers with flicker.
         val random = Random(42)
-        repeat(26) {
+        repeat(64) {
             val seedX = random.nextFloat(); val seedY = random.nextFloat()
-            val rise = (seedY + phase * .012f * (0.5f + seedX)) % 1f
-            val px = w * (seedX + .015f * sin(phase + seedY * 9f))
-            val py = h * (1f - rise * .85f)
+            val rise = (seedY + phase * .020f * (0.5f + seedX)) % 1f
+            val px = w * (seedX + .03f * sin(phase * 1.4f + seedY * 9f))
+            val py = h * (1f - rise * .95f)
+            val flicker = .55f + .45f * sin(phase * 6f + seedX * 40f)
             drawCircle(
-                light.copy(alpha = .10f + .14f * seedY),
-                radius = (1f + seedX * 2.2f) * density,
+                light.copy(alpha = (.16f + .38f * seedY) * flicker * intensity),
+                radius = (0.8f + seedX * 2.4f) * density,
                 center = Offset(px, py),
             )
         }
-        // Readability scrim over the lower half (title/lyrics/controls).
-        drawRect(
-            brush = Brush.verticalGradient(
-                listOf(Color.Transparent, Background.copy(alpha = .55f), Background.copy(alpha = .88f)),
-                startY = h * .42f, endY = h,
-            ),
-        )
+        if (scrim) {
+            // Readability scrim over the lower half (title/lyrics/controls).
+            drawRect(
+                brush = Brush.verticalGradient(
+                    listOf(Color.Transparent, Background.copy(alpha = .45f), Background.copy(alpha = .82f)),
+                    startY = h * .46f, endY = h,
+                ),
+            )
+        }
     }
 }
 
@@ -419,13 +468,20 @@ private fun PlaybackArtwork(track: Track, model: MusicViewModel, ambient: Color,
                     RoundedCornerShape(32.dp),
                 ),
             )
-            Artwork(
-                track,
+            Box(
                 Modifier.fillMaxSize(.96f)
                     .shadow(28.dp, RoundedCornerShape(24.dp), spotColor = ambient)
                     .clip(RoundedCornerShape(24.dp)),
-                hd = true,
-            )
+            ) {
+                Artwork(track, Modifier.fillMaxSize(), hd = true, fitWide = true)
+                // Canvas flows inside the artwork frame, as in the preview.
+                if (model.themeSettings.canvasEnabled) {
+                    CanvasVisual(
+                        ambient, model.playback.playing,
+                        Modifier.fillMaxSize(), intensity = .8f, scrim = false,
+                    )
+                }
+            }
         }
     }
 }
@@ -451,7 +507,7 @@ private fun PlayingControls(
             position = model.position()
             duration = model.duration()
             if (!playback.playing && !playback.buffering) break
-            delay(320)
+            delay(100)
         } while (true)
     }
     val progress = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
@@ -605,7 +661,9 @@ private fun SyncedLyricsPreview(
         ?: (result as? Lyrics.Captions)?.transcript?.lines?.filter { it.text.isNotBlank() }
         ?: return
     if (lines.isEmpty()) return
-    val found = lines.binarySearchBy(position, selector = LyricLine::position)
+    model.lyricsOffsetRevision // recompose when the offset changes
+    val effective = position + model.lyricsOffsetMs(track.id)
+    val found = lines.binarySearchBy(effective, selector = LyricLine::position)
     val current = (if (found >= 0) found else -found - 2).coerceIn(0, lines.lastIndex)
     Column(
         Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp)

@@ -173,13 +173,18 @@ internal fun JSONObject?.cover(): String? = this?.optJSONArray("thumbnails").obj
 internal fun hdArtworkUrl(url: String, size: Int = 1080): String {
     val host = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull() ?: return url
     return when {
-        host.endsWith("googleusercontent.com") || host.endsWith("ggpht.com") -> url
-            .replace(Regex("=w\\d+-h\\d+"), "=w$size-h$size")
-            .replace(Regex("=s\\d+(?=[-/?#]|$)"), "=s$size")
-            .replace(Regex("-w\\d+-h\\d+"), "-w$size-h$size")
-        host.endsWith("ytimg.com") -> url
+        host.endsWith("googleusercontent.com") || host.endsWith("ggpht.com") -> {
+            val upgraded = url
+                .replace(Regex("=w\\d+-h\\d+"), "=w$size-h$size")
+                .replace(Regex("=s\\d+(?=[-/?#]|$)"), "=s$size")
+                .replace(Regex("-w\\d+-h\\d+"), "-w$size-h$size")
+            // No size parameters at all: the server may hand back a small
+            // default. Ask for the large square explicitly.
+            if (upgraded == url && !url.contains('=')) "$url=w$size-h$size" else upgraded
+        }
+        host.endsWith("ytimg.com") -> url.substringBefore('?')
             .replace(
-                Regex("/(maxresdefault|sddefault|hqdefault|mqdefault|default)\\.(jpg|webp)"),
+                Regex("/(maxresdefault|hq720|sddefault|hqdefault|mqdefault|default)\\.(jpg|webp)"),
                 "/maxresdefault.$2",
             )
         else -> url
@@ -189,8 +194,9 @@ internal fun hdArtworkUrl(url: String, size: Int = 1080): String {
 /** Fallback chain for a video thumbnail that may not have a maxres image. */
 internal fun artworkFallbacks(url: String): List<String> {
     if (!url.contains("ytimg.com")) return listOf(url)
-    return listOf("maxresdefault", "sddefault", "hqdefault").map { quality ->
-        url.replace(Regex("/(maxresdefault|sddefault|hqdefault|mqdefault|default)\\.(jpg|webp)"), "/$quality.$2")
+    return listOf("maxresdefault", "hq720", "sddefault", "hqdefault").map { quality ->
+        url.substringBefore('?')
+            .replace(Regex("/(maxresdefault|hq720|sddefault|hqdefault|mqdefault|default)\\.(jpg|webp)"), "/$quality.$2")
     }.distinct()
 }
 

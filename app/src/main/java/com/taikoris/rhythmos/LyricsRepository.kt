@@ -179,9 +179,32 @@ internal class LyricsRepository(context: Context, private val catalog: MusicCata
                 entryArtist.contains(expectedArtist) || expectedArtist.contains(entryArtist) ||
                 entryArtist.split(" ").firstOrNull() == expectedArtist.split(" ").firstOrNull()
             if (!titleOk || !artistOk) return null
-            val difference = if (duration == null) 0.0 else abs(entry.optDouble("duration") - duration)
+            val entryDuration = entry.optDouble("duration")
+            val difference = if (duration == null) 0.0 else abs(entryDuration - duration)
             if (!difference.isFinite() || difference > 15) return null
-            return Match(entry, entry.toLyrics() ?: return null, difference)
+            var lyrics = entry.toLyrics() ?: return null
+            // A synced entry from a different cut of the song (longer intro,
+            // radio edit…) drifts seconds away from the audio even though the
+            // title matches. When the durations differ noticeably, stretch
+            // the timestamps onto this track's duration; when they differ so
+            // much that stretching cannot be trusted, drop the synced timing
+            // and let captions/plain lyrics win instead of wrong sync.
+            if (lyrics is Lyrics.Synced && duration != null && entryDuration > 0 && difference > 3) {
+                val ratio = duration / entryDuration
+                lyrics = if (ratio in 0.85..1.18) {
+                    Lyrics.Synced(lyrics.lines.map { line ->
+                        line.copy(
+                            position = (line.position * ratio).toLong(),
+                            endPosition = line.endPosition?.let { (it * ratio).toLong() },
+                        )
+                    })
+                } else {
+                    val plain = entry.optString("plainLyrics", "").trim()
+                    if (plain.isNotEmpty() && plain != "null") Lyrics.Plain(plain)
+                    else return null
+                }
+            }
+            return Match(entry, lyrics, difference)
         }
     }
 

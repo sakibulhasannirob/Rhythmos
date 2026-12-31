@@ -185,20 +185,20 @@ private fun TimedLyrics(lines: List<LyricLine>, trackId: String, source: String,
         do {
             position = model.position()
             if (!playback.playing) break
-            delay(120)
+            delay(50)
         } while (true)
     }
-    val cueIndex by remember(lines) {
-        derivedStateOf {
-            val found = lines.binarySearchBy(position, selector = LyricLine::position)
-            if (found >= 0) found else -found - 2
-        }
+    // User timing adjustment for songs whose source timestamps are off.
+    model.lyricsOffsetRevision // recompose when the offset changes
+    val offsetMs = model.lyricsOffsetMs(trackId)
+    val effectivePosition = position + offsetMs
+    val cueIndex = run {
+        val found = lines.binarySearchBy(effectivePosition, selector = LyricLine::position)
+        if (found >= 0) found else -found - 2
     }
-    val activeIndex by remember(lines) {
-        derivedStateOf {
-            val line = lines.getOrNull(cueIndex)
-            if (line != null && (line.endPosition == null || position < line.endPosition)) cueIndex else -1
-        }
+    val activeIndex = run {
+        val line = lines.getOrNull(cueIndex)
+        if (line != null && (line.endPosition == null || effectivePosition < line.endPosition)) cueIndex else -1
     }
     val list = rememberLazyListState()
     var following by rememberSaveable { mutableStateOf(true) }
@@ -235,6 +235,22 @@ private fun TimedLyrics(lines: List<LyricLine>, trackId: String, source: String,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (!following) TextButton(onClick = { following = true }) { Text("Follow playback") }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Lyrics timing", color = Secondary,
+                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { model.adjustLyricsOffset(trackId, -500) }) { Text("−0.5s") }
+            Text(
+                if (offsetMs == 0L) "0.0s"
+                else String.format("%+.1fs", offsetMs / 1000f),
+                color = Ink, style = MaterialTheme.typography.labelLarge,
+            )
+            TextButton(onClick = { model.adjustLyricsOffset(trackId, 500) }) { Text("+0.5s") }
         }
         LazyColumn(
             state = list, modifier = Modifier.fillMaxWidth().weight(1f).nestedScroll(manualScroll),
@@ -276,8 +292,9 @@ private fun TimedLyrics(lines: List<LyricLine>, trackId: String, source: String,
                         Modifier.fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .clickable(enabled = isCurrent, onClickLabel = "Seek to $timestamp", role = Role.Button) {
-                                model.seekTo(line.position)
-                                position = line.position
+                                val target = (line.position - offsetMs).coerceAtLeast(0)
+                                model.seekTo(target)
+                                position = target
                                 following = true
                             }
                             .semantics { selected = active }

@@ -20,33 +20,27 @@ import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URL
-import java.net.URLEncoder
 import kotlin.concurrent.thread
 
 /**
- * Share-a-song card (CEO update 3): a beautiful on-device image card plus a
- * deep link. A friend with Rhythmos taps rhythmos://track/<id> and the song
- * opens; without the app the text carries the free release link.
+ * Share-a-song card: a beautiful on-device image card plus one short,
+ * clean link. The link opens the track in Rhythmos when the app is
+ * installed and a friendly download page when it is not (docs/track/).
+ * No encoded parameters ever appear in the shared text.
  */
 internal object ShareCard {
     const val RELEASE_URL = "https://github.com/sakibulhasannirob/Rhythmos/releases/latest"
 
-    fun deepLink(track: Track): String {
-        val title = URLEncoder.encode(track.title, "UTF-8")
-        val artist = URLEncoder.encode(track.artist, "UTF-8")
-        val art = URLEncoder.encode(track.artwork.orEmpty(), "UTF-8")
-        return "rhythmos://track/${track.id}?t=$title&a=$artist&art=$art"
-    }
+    fun deepLink(track: Track): String =
+        "https://sakibulhasannirob.github.io/Rhythmos/track/?id=${track.id}"
 
     fun share(context: Context, track: Track) {
         val appContext = context.applicationContext
-        Toast.makeText(appContext, "Making share card…", Toast.LENGTH_SHORT).show()
         thread(name = "rhythmos-share-card") {
             val file = runCatching { renderCard(appContext, track) }.getOrNull()
             Handler(Looper.getMainLooper()).post {
                 val text = "🎵 ${track.title} — ${track.artist}\n" +
-                    "Listen on Rhythmos (free): ${deepLink(track)}\n" +
-                    "Get the app: $RELEASE_URL"
+                    "Listen on Rhythmos: ${deepLink(track)}"
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     if (file != null) {
                         type = "image/png"
@@ -99,17 +93,38 @@ internal object ShareCard {
             }.getOrNull()
         }
         if (artwork != null) {
-            val side = minOf(artwork.width, artwork.height)
-            val src = Rect(
-                (artwork.width - side) / 2, (artwork.height - side) / 2,
-                (artwork.width + side) / 2, (artwork.height + side) / 2,
-            )
             canvas.save()
             val clip = android.graphics.Path().apply {
                 addRoundRect(artRect, 48f, 48f, android.graphics.Path.Direction.CW)
             }
             canvas.clipPath(clip)
-            canvas.drawBitmap(artwork, src, artRect, Paint(Paint.FILTER_BITMAP_FLAG))
+            if (artwork.width > artwork.height * 1.2f) {
+                // Wide video thumbnail: never cut the sides off. A blurred,
+                // darkened fill (tiny copy scaled up) sits behind the full
+                // 16:9 image fitted inside the square.
+                val tiny = Bitmap.createScaledBitmap(artwork, 24, 14, true)
+                val side = minOf(tiny.width, tiny.height)
+                val tinySrc = Rect(
+                    (tiny.width - side) / 2, (tiny.height - side) / 2,
+                    (tiny.width + side) / 2, (tiny.height + side) / 2,
+                )
+                canvas.drawBitmap(tiny, tinySrc, artRect, Paint(Paint.FILTER_BITMAP_FLAG))
+                canvas.drawRect(artRect, Paint().apply { color = Color.argb(110, 0, 0, 0) })
+                val fitHeight = artSize * artwork.height / artwork.width
+                val fitRect = RectF(
+                    artLeft, artTop + (artSize - fitHeight) / 2f,
+                    artLeft + artSize, artTop + (artSize + fitHeight) / 2f,
+                )
+                canvas.drawBitmap(artwork, null, fitRect, Paint(Paint.FILTER_BITMAP_FLAG))
+                tiny.recycle()
+            } else {
+                val side = minOf(artwork.width, artwork.height)
+                val src = Rect(
+                    (artwork.width - side) / 2, (artwork.height - side) / 2,
+                    (artwork.width + side) / 2, (artwork.height + side) / 2,
+                )
+                canvas.drawBitmap(artwork, src, artRect, Paint(Paint.FILTER_BITMAP_FLAG))
+            }
             canvas.restore()
         } else {
             canvas.drawRoundRect(artRect, 48f, 48f, Paint().apply {
