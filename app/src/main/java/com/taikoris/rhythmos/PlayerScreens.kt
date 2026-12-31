@@ -516,7 +516,7 @@ private fun PlayingControls(
             Column(Modifier.weight(1f)) {
                 Text(track.title, style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 Text(
-                listOfNotNull(track.artist, playback.sourceLabel).joinToString(" · "),
+                track.artist,
                 style = MaterialTheme.typography.bodyLarge, color = Secondary,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
             }

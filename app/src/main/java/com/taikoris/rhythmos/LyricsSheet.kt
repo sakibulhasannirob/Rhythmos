@@ -152,8 +152,8 @@ internal fun LyricsSheet(track: Track, model: MusicViewModel, close: () -> Unit)
                     TimedLyrics(transcript.lines, track.id, source, model)
                 }
                 is Lyrics.Plain -> LazyColumn(
-                    Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 28.dp, vertical = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
                     overscrollEffect = null,
                 ) {
                     item { Text("Plain lyrics", color = Secondary, style = MaterialTheme.typography.labelLarge) }
@@ -220,30 +220,23 @@ private fun TimedLyrics(lines: List<LyricLine>, trackId: String, source: String,
     LaunchedEffect(cueIndex, following, isCurrent) {
         if (!following || !isCurrent || lines.isEmpty()) return@LaunchedEffect
         val target = cueIndex.coerceAtLeast(0)
-        // Keep the current line around the upper third, gliding between lines.
-        list.animateScrollToItem(target, -list.layoutInfo.viewportSize.height / 3)
+        // Keep the current line near the centre, gliding smoothly between
+        // lines — clean Spotify-style reading, no clutter around it.
+        list.animateScrollToItem(target, -(list.layoutInfo.viewportSize.height * .38f).toInt())
     }
     Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 24.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(source, color = Ink, style = MaterialTheme.typography.labelLarge)
-                Text("Tap a line to seek", color = Secondary, style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (!following) TextButton(onClick = { following = true }) { Text("Follow playback") }
-        }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 "Lyrics timing", color = Secondary,
-                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
             )
+            if (!following) {
+                TextButton(onClick = { following = true }) { Text("Follow playback") }
+            }
+            Spacer(Modifier.weight(1f))
             TextButton(onClick = { model.adjustLyricsOffset(trackId, -500) }) { Text("−0.5s") }
             Text(
                 if (offsetMs == 0L) "0.0s"
@@ -254,8 +247,8 @@ private fun TimedLyrics(lines: List<LyricLine>, trackId: String, source: String,
         }
         LazyColumn(
             state = list, modifier = Modifier.fillMaxWidth().weight(1f).nestedScroll(manualScroll),
-            contentPadding = PaddingValues(top = 24.dp, bottom = 220.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            contentPadding = PaddingValues(top = 140.dp, bottom = 340.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
             overscrollEffect = null,
         ) {
             itemsIndexed(lines) { index, line ->
@@ -274,8 +267,9 @@ private fun TimedLyrics(lines: List<LyricLine>, trackId: String, source: String,
                     val targetAlpha = when {
                         !isCurrent -> .85f
                         active -> 1f
-                        distance == 1 -> .55f
-                        else -> .38f
+                        distance == 1 -> .52f
+                        distance == 2 -> .36f
+                        else -> .26f
                     }
                     val lineAlpha by animateFloatAsState(
                         targetAlpha, tween(durationMillis = 350), label = "lyricAlpha",
@@ -298,13 +292,13 @@ private fun TimedLyrics(lines: List<LyricLine>, trackId: String, source: String,
                                 following = true
                             }
                             .semantics { selected = active }
-                            .padding(horizontal = 24.dp, vertical = 10.dp)
+                            .padding(horizontal = 28.dp, vertical = 6.dp)
                             .alpha(lineAlpha)
                             .scale(lineScale),
                         color = lineColor,
                         style = MaterialTheme.typography.headlineSmall.copy(
-                            fontSize = if (active) 27.sp else 24.sp,
-                            lineHeight = 34.sp,
+                            fontSize = if (active) 31.sp else 25.sp,
+                            lineHeight = if (active) 39.sp else 34.sp,
                             fontWeight = FontWeight.Bold,
                         ),
                     )
